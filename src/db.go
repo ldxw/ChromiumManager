@@ -75,6 +75,7 @@ func initDB() {
 			name TEXT NOT NULL DEFAULT '',
 			slug TEXT NOT NULL DEFAULT '',
 			cdp_http TEXT NOT NULL DEFAULT '',
+			autolaunch INTEGER NOT NULL DEFAULT 0,
 			created_at INTEGER,
 			updated_at INTEGER
 		);
@@ -90,9 +91,9 @@ func initDB() {
 		log.Fatalf("[DB] failed to init schema: %v", err)
 	}
 
-	// 老库升级：mcp_keys 在建表后才加的 cdp_http 列，用 table_info 判存后补齐。
+	// 老库升级：mcp_keys 在建表后才加的 cdp_http / autolaunch 列，用 table_info 判存后补齐。
 	if cols, err := db.Query("PRAGMA table_info(mcp_keys)"); err == nil {
-		hasCDPHTTP := false
+		existing := map[string]bool{}
 		for cols.Next() {
 			var cid int
 			var name, ctype string
@@ -101,14 +102,17 @@ func initDB() {
 			if err := cols.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
 				continue
 			}
-			if name == "cdp_http" {
-				hasCDPHTTP = true
-			}
+			existing[name] = true
 		}
 		cols.Close()
-		if !hasCDPHTTP {
-			if _, err := db.Exec("ALTER TABLE mcp_keys ADD COLUMN cdp_http TEXT NOT NULL DEFAULT ''"); err != nil {
-				log.Printf("[DB] failed to add mcp_keys.cdp_http: %v", err)
+		for _, c := range []struct{ name, ddl string }{
+			{"cdp_http", "ALTER TABLE mcp_keys ADD COLUMN cdp_http TEXT NOT NULL DEFAULT ''"},
+			{"autolaunch", "ALTER TABLE mcp_keys ADD COLUMN autolaunch INTEGER NOT NULL DEFAULT 0"},
+		} {
+			if !existing[c.name] {
+				if _, err := db.Exec(c.ddl); err != nil {
+					log.Printf("[DB] failed to add mcp_keys.%s: %v", c.name, err)
+				}
 			}
 		}
 	}

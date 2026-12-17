@@ -39,13 +39,13 @@ func registerCDPProxy(mux *http.ServeMux) {
 // cdpAuthorized 复用 /mcp 的鉴权来源，但额外接受 query 里的 token：
 // puppeteer 建 CDP 连接时没法加自定义请求头，只能把凭据放进 URL。
 //
-// 设置了 MCP_KEYS 时同样只认这些 key，且要求它有权操作目标配置（见 cdpBindingFor）。
+// 配了后台 key 时同样只认这些 key，且要求它有权操作目标配置（见 cdpBindingFor）。
 func cdpAuthorized(r *http.Request) bool {
 	_, ok := cdpAuth(r)
 	return ok
 }
 
-// cdpAuth 是 cdpAuthorized 的完整版，顺带返回命中的绑定（未启用 MCP_KEYS 时为 nil）。
+// cdpAuth 是 cdpAuthorized 的完整版，顺带返回命中的绑定（没有后台 key 时为 nil）。
 func cdpAuth(r *http.Request) (*mcpBinding, bool) {
 	// 先把 query 里的 token 搬进 Authorization，好让两套传输共用 mcpAuthorized。
 	// query token 可能是一次性票据（ws URL 里用的是短期票据），先解析回长期 key；
@@ -65,7 +65,7 @@ func cdpAuth(r *http.Request) (*mcpBinding, bool) {
 		return b, true
 	}
 
-	// 未启用 MCP_KEYS 时还允许直接比对 MCP_TOKEN 的 ?token=。
+	// 没有后台 key 时还允许直接比对 MCP_TOKEN 的 ?token=。
 	if mcpKeys.enabled() {
 		return nil, false
 	}
@@ -294,7 +294,7 @@ func rewriteWSEntry(entry map[string]any, wsHost, profileID string, r *http.Requ
 }
 
 // cdpRequestToken 取出本次请求携带的凭据（query 的 token 或 Bearer 头）。
-// 启用 MCP_KEYS 时凭据是一个 key，同样要沿用到改写后的 ws 地址上，所以这里
+// 配了后台 key 时凭据是一个 key，同样要沿用到改写后的 ws 地址上，所以这里
 // 不再以 MCP_TOKEN 是否为空作为前提。
 func cdpRequestToken(r *http.Request) string {
 	if tok := strings.TrimSpace(r.URL.Query().Get("token")); tok != "" {

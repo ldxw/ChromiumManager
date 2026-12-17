@@ -22,7 +22,7 @@ import (
 //	MCP_KEY_ENC_KEY=/etc/mcp-enc.key # 任意内容，SHA-256 派生 32 字节
 //
 // 未配置主密钥时 add/update_mcp_key 会报错，DB 里已有的密文也无法解密；
-// 环境变量兜底（MCP_KEYS）不依赖主密钥，照常可用。
+// MCP_TOKEN 单 token 鉴权不依赖主密钥，照常可用。
 
 const mcpEncPrefix = "enc:v1:"
 

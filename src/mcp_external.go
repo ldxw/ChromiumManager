@@ -15,7 +15,7 @@ import (
 // 不会因此暴露。
 //
 // 通过 MCP_HTTP_ADDR 配置，默认 0.0.0.0:10102；设为空、off 或 0 则关闭。
-// 鉴权沿用 MCP_TOKEN 或 MCP_KEYS：都为空时不校验，只适合本机或受控网络。
+// 鉴权沿用 MCP_TOKEN 或后台 key：都没有时不校验，只适合本机或受控网络。
 
 const defaultMCPExtAddr = "0.0.0.0:10102"
 
@@ -51,7 +51,7 @@ func startMCPExternalServer(s *mcpServer) {
 	mcpExtServer = &http.Server{Addr: addr, Handler: withMiddleware(shimHandler(mux))}
 
 	if !mcpKeys.enabled() && mcpToken() == "" {
-		log.Printf("[MCP] WARNING: 外部端口 %s 未设置 MCP_TOKEN 也未设置 MCP_KEYS，"+
+		log.Printf("[MCP] WARNING: 外部端口 %s 未设置 MCP_TOKEN 且后台也没有 key，"+
 			"任何能连到该端口的人都可调用全部已启用工具", addr)
 	}
 

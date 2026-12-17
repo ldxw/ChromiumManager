@@ -69,7 +69,7 @@ func shimCredential(r *http.Request) string {
 //   - 指定了 slug 但该 slug 不存在 → 404
 //   - 指定了 slug 且凭据不匹配 → 403（不区分「slug 不存在」与「凭据不对」会让
 //     人能枚举出哪些 slug 存在，所以两者都先校验凭据再判定）
-//   - 未启用 MCP_KEYS 时只认 MCP_TOKEN，没设 token 就给通用脚本
+//   - 没有后台 key 时只认 MCP_TOKEN，没设 token 就给通用脚本
 func shimTarget(r *http.Request, slug string) (*shimPrefill, int, string) {
 	cred := shimCredential(r)
 	// 后台「下载地址」里放的是短期票据（不是长期 key），先解回长期 key 再走
@@ -81,7 +81,7 @@ func shimTarget(r *http.Request, slug string) (*shimPrefill, int, string) {
 	if !mcpKeys.enabled() {
 		// 单 token 模式：slug 没有意义，给了就是拼错了。
 		if slug != "" {
-			return nil, http.StatusNotFound, "未启用 MCP_KEYS，不存在按 key 区分的下载文件"
+			return nil, http.StatusNotFound, "未配置后台 key，不存在按 key 区分的下载文件"
 		}
 		token := mcpToken()
 		if token == "" || cred == "" {

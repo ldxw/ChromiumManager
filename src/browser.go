@@ -213,7 +213,7 @@ func getProxyInfo(proxyRawID int64) proxyInfo {
 }
 
 // defaultFingerprint returns the same defaults the Web UI uses for a new
-// profile, so profiles created through the API or by MCP_KEYS auto-creation
+// profile, so profiles created through the API or by MCP key auto-creation
 // start with a usable hardware/host fingerprint instead of the container's
 // real values.
 func defaultFingerprint() FingerprintConfig {

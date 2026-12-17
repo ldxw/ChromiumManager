@@ -45,7 +45,12 @@
         <el-table-column v-if="!isMobile" prop="cdpHttp" label="连接地址" min-width="180" show-overflow-tooltip>
           <template #default="scope">{{ scope.row.cdpHttp || '自动推断' }}</template>
         </el-table-column>
-        <el-table-column prop="source" label="来源" width="70" align="center"></el-table-column>
+        <el-table-column label="自启" width="70" align="center">
+          <template #default="scope">
+            <el-tag v-if="scope.row.autoLaunch" type="success" size="small" effect="plain">开</el-tag>
+            <span v-else style="color: var(--el-text-color-placeholder)">关</span>
+          </template>
+        </el-table-column>
         <el-table-column label="操作" :width="isMobile ? 220 : 340" :fixed="isMobile ? false : 'right'">
           <template #default="scope">
             <el-button size="small" type="success" plain @click.stop="onDownloadUrlClick(scope.row)">下载地址</el-button>
@@ -58,10 +63,6 @@
           <el-empty description="暂无数据"></el-empty>
         </template>
       </el-table>
-    </div>
-
-    <div v-if="envBindingCount > 0" class="env-hint">
-      另有 {{ envBindingCount }} 个来自环境变量 MCP_KEYS 的绑定，需在容器启动参数里修改。
     </div>
 
     <el-dialog
@@ -96,6 +97,10 @@
         </el-row>
         <el-form-item label="下载后缀" prop="slug">
           <el-input v-model="form.slug" placeholder="留空则按配置名生成，可手动填写"></el-input>
+        </el-form-item>
+        <el-form-item label="开机自启">
+          <el-switch v-model="form.autoLaunch"></el-switch>
+          <div class="form-tip">打开后，manager 启动时会为这个 key 自动拉起它绑定的浏览器；关闭则不拉起。</div>
         </el-form-item>
         <el-form-item label="连接地址" prop="cdpHttp">
           <el-input v-model="form.cdpHttp" placeholder="如 http://192.168.1.10:10102，留空则按访问地址自动推断"></el-input>
@@ -178,7 +183,6 @@ const emit = defineEmits(['update:modelValue'])
 const visible = ref(false)
 const loading = ref(false)
 const list = ref([])
-const envBindingCount = ref(0)
 
 const defaultHTTP = ref('')
 const envHttp = ref('')
@@ -293,7 +297,6 @@ const fetchList = async () => {
     const res = await getMCPKeys()
     if (res) {
       list.value = res.dbKeys || []
-      envBindingCount.value = res.envBindingCount || 0
     }
   } catch (err) {
     console.error(err)
@@ -302,7 +305,7 @@ const fetchList = async () => {
 }
 
 const onAddClick = () => {
-  Object.assign(form, { _id: undefined, key: '', groupName: '', name: '', slug: '', cdpHttp: '' })
+  Object.assign(form, { _id: undefined, key: '', groupName: '', name: '', slug: '', cdpHttp: '', autoLaunch: false })
   formDialog.value = true
   nextTick(() => {
     formRef.value && formRef.value.clearValidate()
@@ -316,7 +319,8 @@ const onEditClick = (row) => {
     groupName: row.groupName,
     name: row.name,
     slug: row.slug,
-    cdpHttp: row.cdpHttp || ''
+    cdpHttp: row.cdpHttp || '',
+    autoLaunch: !!row.autoLaunch
   })
   formDialog.value = true
   nextTick(() => {
@@ -338,7 +342,8 @@ const onFormConfirm = async () => {
         groupName: form.groupName,
         name: form.name,
         slug: form.slug,
-        cdpHttp: form.cdpHttp
+        cdpHttp: form.cdpHttp,
+        autoLaunch: !!form.autoLaunch
       }
       if (form._id) {
         payload.id = form._id
@@ -362,10 +367,6 @@ const onFormConfirm = async () => {
 }
 
 const onDownloadUrlClick = async (row) => {
-  if (row.source !== 'db') {
-    ElMessage.info('环境变量来源的 key 需在容器启动参数里获取凭据')
-    return
-  }
   urlDialog.value = true
   downloadURL.value = ''
   urlExpiresIn.value = ''
@@ -392,11 +393,6 @@ const onCopyURL = async () => {
 }
 
 const onReissueClick = async (row) => {
-  // env 来源的 key 只在进程启动时从环境变量读取，DB 里没有密文，无法在此续期。
-  if (row.source !== 'db') {
-    ElMessage.info('环境变量来源的 key 需在容器启动参数里更新票据')
-    return
-  }
   const loadingInstance = ElLoading.service({ fullscreen: true, text: '正在签发新票据...' })
   try {
     const { blob, filename } = await reissueMCPKeyTicket(row._id)
@@ -499,11 +495,6 @@ const onDeleteClick = (row) => {
 .key-table {
   width: 100%;
   height: 100%;
-}
-.env-hint {
-  margin-top: 12px;
-  color: $text-color2;
-  font-size: 13px;
 }
 .form-tip {
   margin-top: 4px;

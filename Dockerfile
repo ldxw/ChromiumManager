@@ -52,7 +52,7 @@ ENV PIXELFLUX_WAYLAND=false
 # 加密主密钥首次在后台「主密钥」页一键生成，落盘到 DATA_DIR/mcp-enc.key 随 /config
 # 卷持久化，之后启动自动读取，无需在此配置任何环境变量。旧版 MCP_KEY_ENC_KEY /
 # 密钥文件变量仍受支持（兼容已有部署，且优先于默认文件）。MCP_HTTP_ADDR 默认
-# 0.0.0.0:10102，设为 off 关闭；其余旧可选变量（MCP_TOKEN / MCP_KEYS 等）亦受支持。
+# 0.0.0.0:10102，设为 off 关闭；MCP_TOKEN 仍受支持（单 token 鉴权，不依赖主密钥）。
 # 默认不注册删除类 MCP 工具；设为 1 才注册。
 ENV MCP_ENABLE_DESTRUCTIVE=0
 # Chromium 沙箱：auto 按容器 seccomp 状态判断，1 强制启用，0 强制关闭。
@@ -92,7 +92,7 @@ COPY --from=builder /build/manager /usr/bin/manager
 #
 # auth_basic off 是必须的：Basic 和 MCP 的 Bearer 都占用 Authorization 头，一个请求
 # 只能带一个，两者同时开启会导致任何请求都过不了其中一层。/mcp 因此只保留 Bearer
-# 鉴权（设了 MCP_KEYS 或 MCP_TOKEN 才校验），Web 界面仍走 Basic Auth。
+# 鉴权（配了后台 key 或 MCP_TOKEN 才校验），Web 界面仍走 Basic Auth。
 # /chrome-mcp 也走同一条反代：它是给手机侧自动化模块取走的浏览器伪装脚本
 # （见下方 shim 说明与 README「给外部自动化模块提供浏览器路径」）。同样关掉
 # Basic Auth —— 该文件不含密钥，而取它的往往是不会带 Basic 凭据的自动化模块；

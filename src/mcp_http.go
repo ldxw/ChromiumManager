@@ -15,8 +15,8 @@ import (
 // 响应是 application/json 的单个 JSON-RPC 响应。不支持服务端主动推送，
 // 因此 GET /mcp 返回 405（协议允许在无推送能力时这样做）。
 //
-// 鉴权：设置了 MCP_KEYS 时按 key 查表，命中的请求携带该 key 的绑定信息；
-// 未设置 MCP_KEYS 时退回 MCP_TOKEN，未设置 MCP_TOKEN 则不做校验。
+// 鉴权：后台配了 key 时按 key 查表，命中的请求携带该 key 的绑定信息；
+// 后台没有 key 时退回 MCP_TOKEN，MCP_TOKEN 也没设则不做校验。
 
 const mcpMaxBody = 8 << 20
 
