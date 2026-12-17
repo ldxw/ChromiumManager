@@ -433,8 +433,8 @@ jobs:
           IMAGE_NAME: ${{ steps.prep.outputs.image_name }}
           IMAGE_TAG: ${{ steps.prep.outputs.image_tag }}
           BUILDKIT_PROGRESS: plain
-          MAX_ATTEMPTS: '3'
-          RETRY_DELAYS: '30 120'
+          MAX_ATTEMPTS: '5'
+          RETRY_DELAYS: '30 120 300 600'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -460,10 +460,17 @@ jobs:
           ATTEST_ARGS=()
           OUTPUT_ARGS=()
 
+          # 基础镜像 blob 从 ghcr.io 拉，npm/ghcr 共享出口 IP 常撞 429。接入 GHA 层缓存：
+          # 首次成功后基础镜像层落 actions cache，后续构建直接命中，不再反复拉 blob。
+          # scope 按分支隔离，避免不同分支的 Dockerfile 层串味；mode=max 连中间层一起缓存。
+          CACHE_SCOPE="buildx-${GITHUB_REF_NAME}"
+
           build() {
             docker buildx build \
               --push \
               --pull \
+              --cache-from "type=gha,scope=${CACHE_SCOPE}" \
+              --cache-to "type=gha,scope=${CACHE_SCOPE},mode=max" \
               "${ATTEST_ARGS[@]}" \
               "${OUTPUT_ARGS[@]}" \
               --platform linux/amd64,linux/arm64 \
