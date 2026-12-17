@@ -37,7 +37,11 @@ RUN set -eu; \
   mkdir -p /opt/chromium; \
   xz -t "$1"; \
   xz -dc "$1" | tar -xf - --strip-components=1 -C /opt/chromium; \
-  [ -x /opt/chromium/chrome ] || { echo "解包后 /opt/chromium/chrome 不存在或不可执行" >&2; ls -l /opt/chromium >&2; exit 1; }
+  [ -x /opt/chromium/chrome ] || { echo "解包后 /opt/chromium/chrome 不存在或不可执行" >&2; ls -l /opt/chromium >&2; exit 1; }; \
+  base="$(basename "$1" .tar.xz)"; \
+  ver="$(printf '%s' "$base" | sed -E 's/^ungoogled-chromium-([0-9][0-9.]*).*/\1/')"; \
+  [ -n "$ver" ] && [ "$ver" != "$base" ] || { echo "无法从包名 $1 提取 Chromium 版本" >&2; exit 1; }; \
+  printf '%s' "$ver" > /opt/chromium/.version
 
 FROM ghcr.io/linuxserver/baseimage-selkies:ubuntunoble
 
@@ -154,6 +158,16 @@ COPY /root /
 # 已运行实例的 DevTools websocket 地址按 Chrome 的格式打到 stderr，调用方据此连上
 # 容器内的实例。同时经 GET /chrome-mcp 原样下载（见 src/shim.go 与 README）。
 RUN chmod 0755 /usr/local/bin/chrome-mcp && test -x /usr/local/bin/chrome-mcp
+# 把伪装脚本里写死的 --version 回退值替换为本次镜像里 Chromium 的真实版本。
+# 脚本运行在调用方机器上，那边没有容器里的二进制，只能构建时写进去；版本从解包阶段
+# 落下的 /opt/chromium/.version 读（从包名取，避免 QEMU 下执行 arm64 二进制）。
+# 这一行不是 buildShimScript 的锚点（锚点只有 CDP_HTTP / CDP_TOKEN），改它不影响下发。
+RUN set -eu; \
+  ver="$(cat /opt/chromium/.version)"; \
+  [ -n "$ver" ] || { echo "镜像里没有 Chromium 版本信息" >&2; exit 1; }; \
+  sed -i "s/MCP_CDP_VERSION:-156\.0\.8078\.79/MCP_CDP_VERSION:-${ver}/g" /usr/local/bin/chrome-mcp; \
+  sed -i "s/默认 156\.0\.8078\.79/默认 ${ver}/g" /usr/local/bin/chrome-mcp; \
+  grep -q "MCP_CDP_VERSION:-${ver}" /usr/local/bin/chrome-mcp
 
 EXPOSE 3000
 # 外部 MCP 直连端口（MCP_HTTP_ADDR 默认 0.0.0.0:10102）
