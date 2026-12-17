@@ -3,7 +3,9 @@
 package main
 
 import (
+	"fmt"
 	"log"
+	"strings"
 	"sync"
 
 	"github.com/jezek/xgb"
@@ -56,30 +58,75 @@ func internAtom(conn *xgb.Conn, name string) xproto.Atom {
 	return reply.Atom
 }
 
-func windowsByPID(conn *xgb.Conn, root xproto.Window, clientListAtom, pidAtom xproto.Atom, pid uint32) []xproto.Window {
-	if clientListAtom == 0 || pidAtom == 0 {
+// managedWindows returns the windows listed in _NET_CLIENT_LIST (EWMH hint).
+// It must be called with xCtx.mu held and an established connection.
+func (x *xContext) managedWindows() []xproto.Window {
+	if x.atomClientList == 0 {
 		return nil
 	}
-
-	listReply, err := xproto.GetProperty(conn, false, root, clientListAtom,
-		xproto.GetPropertyTypeAny, 0, 1024).Reply()
-	if err != nil || listReply.Format != 32 {
+	reply, err := xproto.GetProperty(x.conn, false, x.root, x.atomClientList,
+		xproto.AtomWindow, 0, 1024).Reply()
+	if err != nil || reply.Format != 32 {
 		return nil
 	}
+	windows := make([]xproto.Window, 0, len(reply.Value)/4)
+	for i := 0; i+4 <= len(reply.Value); i += 4 {
+		windows = append(windows, xproto.Window(xgb.Get32(reply.Value[i:])))
+	}
+	return windows
+}
 
+// windowsByPID returns the managed windows whose _NET_WM_PID matches pid.
+// It must be called with xCtx.mu held and an established connection.
+func (x *xContext) windowsByPID(pid uint32) []xproto.Window {
+	if x.atomPID == 0 {
+		return nil
+	}
 	var matches []xproto.Window
-	for i := 0; i+4 <= len(listReply.Value); i += 4 {
-		winID := xproto.Window(xgb.Get32(listReply.Value[i:]))
-		pidReply, err := xproto.GetProperty(conn, false, winID, pidAtom,
-			xproto.GetPropertyTypeAny, 0, 1).Reply()
-		if err != nil || pidReply.Format != 32 || len(pidReply.Value) < 4 {
-			continue
-		}
-		if xgb.Get32(pidReply.Value) == pid {
-			matches = append(matches, winID)
+	for _, window := range x.managedWindows() {
+		reply, err := xproto.GetProperty(x.conn, false, window, x.atomPID,
+			xproto.AtomCardinal, 0, 1).Reply()
+		if err == nil && reply.Format == 32 && len(reply.Value) >= 4 && xgb.Get32(reply.Value) == pid {
+			matches = append(matches, window)
 		}
 	}
 	return matches
+}
+
+// activateWindow asks the window manager to focus window via _NET_ACTIVE_WINDOW.
+// It must be called with xCtx.mu held and an established connection.
+func (x *xContext) activateWindow(window xproto.Window) {
+	if x.atomActiveWin == 0 {
+		return
+	}
+	sendClientMsg(x.conn, x.root, window, x.atomActiveWin, [5]uint32{2, 0, 0, 0, 0})
+	x.conn.Sync()
+}
+
+// activateManagerWindow focuses the Manager UI window by its WM_CLASS. It is
+// called by a second instance to bring the already-running Manager to front.
+func activateManagerWindow() error {
+	xCtx.mu.Lock()
+	defer xCtx.mu.Unlock()
+	if err := xCtx.ensureConn(); err != nil {
+		return fmt.Errorf("activate the Manager window on X11: %w", err)
+	}
+	if xCtx.atomActiveWin == 0 {
+		return fmt.Errorf("the window manager does not support window activation")
+	}
+	for _, window := range xCtx.managedWindows() {
+		reply, err := xproto.GetProperty(xCtx.conn, false, window, xproto.AtomWmClass,
+			xproto.AtomString, 0, 64).Reply()
+		if err != nil || reply.Format != 8 {
+			continue
+		}
+		_, class, _ := strings.Cut(string(reply.Value), "\x00")
+		if strings.TrimSuffix(class, "\x00") == managerWindowClass {
+			xCtx.activateWindow(window)
+			return nil
+		}
+	}
+	return fmt.Errorf("the Manager window is not available on this display")
 }
 
 func sendClientMsg(conn *xgb.Conn, root, win xproto.Window, atom xproto.Atom, data [5]uint32) {
@@ -103,16 +150,12 @@ func bringWindowToFront(pid uint32) {
 		return
 	}
 
-	wins := windowsByPID(xCtx.conn, xCtx.root, xCtx.atomClientList, xCtx.atomPID, pid)
+	wins := xCtx.windowsByPID(pid)
 	if len(wins) == 0 {
 		return
 	}
 
-	if xCtx.atomActiveWin == 0 {
-		return
-	}
-	sendClientMsg(xCtx.conn, xCtx.root, wins[0], xCtx.atomActiveWin, [5]uint32{2, 0, 0, 0, 0})
-	xCtx.conn.Sync()
+	xCtx.activateWindow(wins[0])
 }
 
 func closeWindowsByPID(pid uint32) {
@@ -124,7 +167,7 @@ func closeWindowsByPID(pid uint32) {
 		return
 	}
 
-	wins := windowsByPID(xCtx.conn, xCtx.root, xCtx.atomClientList, xCtx.atomPID, pid)
+	wins := xCtx.windowsByPID(pid)
 	if len(wins) == 0 {
 		return
 	}

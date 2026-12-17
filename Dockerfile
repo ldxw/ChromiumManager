@@ -1,4 +1,4 @@
-FROM node:22-alpine AS nodebuilder
+FROM docker.io/library/node:22-alpine AS nodebuilder
 WORKDIR /build
 RUN npm i -g pnpm@latest-10
 COPY src/web/package.json src/web/pnpm-lock.yaml ./
@@ -6,7 +6,7 @@ RUN pnpm install --frozen-lockfile
 COPY src/web/ .
 RUN pnpm build
 
-FROM golang:1.26-alpine AS builder
+FROM docker.io/library/golang:1.26-alpine AS builder
 WORKDIR /build
 COPY src/ .
 COPY --from=nodebuilder /build/dist web/dist
@@ -43,6 +43,7 @@ FROM ghcr.io/linuxserver/baseimage-selkies:ubuntunoble
 
 ENV TITLE=ChromiumManager
 ENV DATA_DIR=/config/data
+ENV PIXELFLUX_WAYLAND=false
 # MCP key 在后台「Key 管理」页添加，AES-GCM 加密入库（DATA_DIR 下的 data.db）。
 # 加密主密钥首次在后台「主密钥」页一键生成，落盘到 DATA_DIR/mcp-enc.key 随 /config
 # 卷持久化，之后启动自动读取，无需在此配置任何环境变量。旧版 MCP_KEY_ENC_KEY /

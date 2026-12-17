@@ -154,9 +154,9 @@ export const platformOptions = [
 ]
 export const brandOptions = ['Chrome', 'Edge', 'Opera', 'Vivaldi']
 
-// 设备核心 / 设备内存的可选值。deviceMemory 按规范上限为 8。
+// 设备核心 / 设备内存的可选值。
 export const coreOptions = ['2', '4', '6', '8', '10', '12', '16', '20', '24', '32']
-export const memoryOptions = ['2', '4', '8']
+export const memoryOptions = ['2', '4', '8', '16', '32']
 
 // 给默认选项加标记，避免用户不知道哪个值是默认。
 export const withDefaultMark = (value, defaultValue) =>

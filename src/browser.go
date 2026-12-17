@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"log"
 	"math/rand/v2"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,6 +86,68 @@ func findBrowserPath() string {
 		return abs
 	}
 	return ""
+}
+
+// managerUIURL is the URL the Manager UI Chromium app window loads.
+const managerUIURL = "http://" + serverAddr
+
+// managerUIArgs builds the Chromium flags used to launch the Manager UI as an
+// app window in an isolated profile. The window size is only forced on first
+// run so a user's saved window placement is respected afterwards.
+func managerUIArgs(profile string) []string {
+	args := []string{
+		"--app=" + managerUIURL,
+		"--user-data-dir=" + profile,
+		"--no-first-run",
+		"--no-default-browser-check",
+		"--disable-background-mode",
+	}
+	if !hasManagerWindowPlacement(profile) {
+		args = append(args, "--window-size=1280,800")
+	}
+	return args
+}
+
+// hasManagerWindowPlacement reports whether Chromium has already persisted an
+// app-window placement for the Manager URL, so we should not reset its size.
+func hasManagerWindowPlacement(profile string) bool {
+	data, err := os.ReadFile(filepath.Join(profile, "Default", "Preferences"))
+	if err != nil {
+		return false
+	}
+	var preferences struct {
+		Browser struct {
+			AppWindowPlacement map[string]struct {
+				Left, Top, Right, Bottom int
+				Maximized                *bool
+			} `json:"app_window_placement"`
+		}
+	}
+	if err := json.Unmarshal(data, &preferences); err != nil {
+		return false
+	}
+
+	// Chromium's app window name combines the URL host and path.
+	placement := preferences.Browser.AppWindowPlacement[managerUIHost+"_/"]
+	return placement.Maximized != nil && placement.Right > placement.Left &&
+		placement.Bottom > placement.Top
+}
+
+// managerUIAvailable probes whether the running Manager has started serving
+// its UI. Redirects are ignored so a redirect still counts as "available".
+func managerUIAvailable() bool {
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Get(managerUIURL)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return true
 }
 
 // stopAllBrowsers asks every running profile to close, killing stragglers after

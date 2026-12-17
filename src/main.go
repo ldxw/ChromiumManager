@@ -10,11 +10,14 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"sync"
+	"syscall"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/sqids/sqids-go"
 	_ "modernc.org/sqlite"
 )
@@ -22,7 +25,10 @@ import (
 //go:embed web/dist
 var webFS embed.FS
 
-const serverAddr = "127.0.0.1:10101"
+const (
+	managerUIHost = "127.0.0.1"
+	serverAddr    = managerUIHost + ":10101"
+)
 
 // appVersion is reported by the MCP serverInfo block. Release builds may inject
 // it with -ldflags "-X main.appVersion=..."; the default keeps source builds valid.
@@ -197,11 +203,55 @@ func main() {
 		return
 	}
 
+	attachParentConsole()
+
+	// The lock file, database and manager profile all live under dataDir.
+	if err := os.MkdirAll(dataDir, 0755); err != nil {
+		log.Fatalf("[App] cannot create data directory: %v", err)
+	}
+
+	// Single instance: a second launch focuses the running Manager's window
+	// and exits instead of binding the ports again.
+	lock := flock.New(filepath.Join(dataDir, "manager.lock"))
+	locked, err := lock.TryLock()
+	if err != nil {
+		log.Fatalf("[App] cannot acquire instance lock: %v", err)
+	}
+	if !locked {
+		if !managerUIAvailable() {
+			log.Fatal("[Manager UI] the running Manager has not made its UI available")
+		}
+		if err := openExistingManagerUI(); err != nil {
+			log.Fatalf("[Manager UI] %v", err)
+		}
+		return
+	}
+	defer lock.Close()
+
 	initDB()
 	defer db.Close()
 
 	startServer()
-	runUI()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(quit)
+
+	if uiClosed, closeUI, err := startManagerUI(); err == nil {
+		select {
+		case <-uiClosed:
+			log.Printf("[Manager UI] window closed")
+		case sig := <-quit:
+			log.Printf("[App] shutdown signal received (%v)", sig)
+		}
+		closeUI()
+	} else {
+		// Headless/container builds have no desktop UI; stay alive until asked
+		// to stop so the HTTP and MCP services keep running.
+		log.Printf("[App] Manager UI unavailable (%v), waiting for shutdown signal", err)
+		<-quit
+	}
+
 	stopAllBrowsers()
 	stopServer()
 }

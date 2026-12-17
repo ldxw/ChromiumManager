@@ -43,6 +43,69 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # tag 触发时用 goreleaser 构建 manager 二进制（linux/windows × amd64/arm64），
+  # 分 linux / windows 两组上传 artifact。分支手动触发时本 job 跳过，不影响下面的镜像构建。
+  build:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: src/go.mod
+          cache: false
+      - name: Build frontend
+        working-directory: src/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.20.3
+          args: build --clean --parallelism 4
+      - name: Collect Manager binaries
+        run: |
+          mkdir -p "$RUNNER_TEMP/manager"
+          cp dist/*/manager-linux-amd64 dist/*/manager-linux-arm64 \
+            dist/*/manager-windows-amd64.exe dist/*/manager-windows-arm64.exe "$RUNNER_TEMP/manager/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manager-linux
+          path: ${{ runner.temp }}/manager/manager-linux-*
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manager-windows
+          path: ${{ runner.temp }}/manager/manager-windows-*.exe
+          if-no-files-found: error
+          overwrite: true
+
+  # 把 build 产出的二进制上传到该 tag 对应的 Release，供 docker job 与用户下载使用。
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: manager-*
+          merge-multiple: true
+      - name: Upload Manager binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" manager-* --repo "$GITHUB_REPOSITORY" --clobber
+
   docker:
     name: 构建并推送镜像
     runs-on: ubuntu-latest
