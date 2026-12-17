@@ -301,6 +301,11 @@ func launchProfileByID(idStr string) error {
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--password-store=basic",
+		// CDP 控制会自动带上 --enable-automation，令 navigator.webdriver 为 true，
+		// 指纹检测站据此判定「自动化痕迹」。关掉 AutomationControlled 这个 blink
+		// feature 可把 navigator.webdriver 压回 false；与 --enable-automation 的
+		// 先后顺序无关，用户自定义参数里再加 enable-automation 也盖不过它。
+		"--disable-blink-features=AutomationControlled",
 		// Port 0 lets Chromium pick a free port and publish it in
 		// DevToolsActivePort, which watchDevToolsPort polls.
 		"--remote-debugging-port=0",
@@ -378,6 +383,12 @@ func launchProfileByID(idStr string) error {
 	}
 
 	cmd := exec.Command(chromePath, launchArgs...)
+	// --fingerprint-timezone 只改 Intl 报出的时区名，Date 的实际偏移仍走进程 TZ。
+	// 容器默认是 Asia/Shanghai，于是出现「时区名东京、时钟 UTC+8」的矛盾，
+	// 检测站据此判定代理。把伪装时区写进子进程环境，让两者一致。
+	if effTimezone != "" {
+		cmd.Env = append(os.Environ(), "TZ="+effTimezone)
+	}
 	if err := cmd.Start(); err != nil {
 		if proxyCleanup != nil {
 			proxyCleanup()
