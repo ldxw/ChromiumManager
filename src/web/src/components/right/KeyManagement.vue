@@ -2,9 +2,38 @@
   <component :is="props.inline ? 'div' : ElDialog" v-bind="dialogBindings" class="responsive-dialog" :class="props.inline ? 'inline-panel' : ''">
     <div class="key-header">
       <el-alert type="info" :closable="false" show-icon class="key-tip">
-        每个 key 对应一个独立配置，外部使用方只能操作自己那一个。key 以 AES-GCM 加密存储，列表只显示脱敏前缀。
+        每个 key 对应一个独立配置，外部使用方只能操作自己那一个。key 以 AES-GCM 加密存储，列表只显示脱敏前缀。可给每个 key 单独设置 MCP 连接地址，并生成带票据的下载地址。
       </el-alert>
       <el-button type="primary" :icon="Plus" @click="onAddClick">添加 Key</el-button>
+    </div>
+
+    <div class="default-http-panel">
+      <div class="dh-row">
+        <div class="dh-info">
+          <div class="dh-label">全局默认 MCP 地址</div>
+          <div class="dh-tip">key 没单独配「连接地址」时使用；留空则按访问地址自动推断。</div>
+        </div>
+        <div class="dh-controls">
+          <el-input v-model="defaultHTTP" placeholder="如 http://192.168.1.10:10102" clearable></el-input>
+          <el-button type="primary" plain :loading="defaultHTTPLoading" @click="onSaveDefaultHTTP">保存</el-button>
+        </div>
+      </div>
+      <div v-if="envHttp" class="dh-env">
+        环境变量 MCP_SHIM_CDP_URL={{ envHttp }}，{{ envShadowed ? '当前被全局默认地址覆盖（全局默认优先）' : '未设置全局默认地址时由它生效' }}。
+      </div>
+      <div class="dh-row ttl-row">
+        <div class="dh-info">
+          <div class="dh-label">票据有效期</div>
+          <div class="dh-tip">下载脚本里的票据 TTL，Go 时长写法（如 24h / 12h / 30m）。留空恢复默认 24h。当前生效：{{ ticketEffective }}（{{ ttlSourceText }}）。</div>
+        </div>
+        <div class="dh-controls">
+          <el-input v-model="ticketTTL" placeholder="如 24h，留空恢复默认" clearable></el-input>
+          <el-button type="primary" plain :loading="ticketTTLLoading" @click="onSaveTicketTTL">保存</el-button>
+        </div>
+      </div>
+      <div v-if="ttlEnvTtl" class="dh-env">
+        环境变量 MCP_SHIM_TICKET_TTL={{ ttlEnvTtl }}，{{ ttlEnvShadowed ? '当前被后台设置覆盖（后台优先）' : '未设置后台值时由它生效' }}。
+      </div>
     </div>
 
     <div class="key-table-wrap">
@@ -13,9 +42,13 @@
         <el-table-column prop="groupName" label="分组" width="110" show-overflow-tooltip></el-table-column>
         <el-table-column prop="name" label="配置名" show-overflow-tooltip></el-table-column>
         <el-table-column prop="slug" label="下载后缀" width="120" show-overflow-tooltip></el-table-column>
+        <el-table-column v-if="!isMobile" prop="cdpHttp" label="连接地址" min-width="180" show-overflow-tooltip>
+          <template #default="scope">{{ scope.row.cdpHttp || '自动推断' }}</template>
+        </el-table-column>
         <el-table-column prop="source" label="来源" width="70" align="center"></el-table-column>
-        <el-table-column label="操作" :width="isMobile ? 200 : 220" :fixed="isMobile ? false : 'right'">
+        <el-table-column label="操作" :width="isMobile ? 220 : 340" :fixed="isMobile ? false : 'right'">
           <template #default="scope">
+            <el-button size="small" type="success" plain @click.stop="onDownloadUrlClick(scope.row)">下载地址</el-button>
             <el-button size="small" type="primary" plain @click.stop="onReissueClick(scope.row)">续期</el-button>
             <el-button size="small" @click.stop="onEditClick(scope.row)">编辑</el-button>
             <el-button size="small" class="delete" @click.stop="onDeleteClick(scope.row)">删除</el-button>
@@ -64,11 +97,38 @@
         <el-form-item label="下载后缀" prop="slug">
           <el-input v-model="form.slug" placeholder="留空则按配置名生成，可手动填写"></el-input>
         </el-form-item>
+        <el-form-item label="连接地址" prop="cdpHttp">
+          <el-input v-model="form.cdpHttp" placeholder="如 http://192.168.1.10:10102，留空则按访问地址自动推断"></el-input>
+          <div class="form-tip">写进下载脚本的 MCP/CDP 连接地址。外部使用方与 manager 不在同一网络时填写其可达地址；留空则下载时按访问域名推断。</div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="onFormCancel">取消</el-button>
           <el-button type="primary" @click="onFormConfirm">确定</el-button>
+        </span>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="urlDialog"
+      title="下载配置地址"
+      width="720"
+      class="responsive-dialog"
+      append-to-body
+    >
+      <div class="url-dialog-body" v-loading="urlLoading">
+        <el-alert type="info" :closable="false" show-icon class="url-alert">
+          地址内含短期票据（非长期 key），到期或 manager 重启后失效，需重新获取。复制即用，等同于一条 curl 下载地址。
+        </el-alert>
+        <div class="url-label">完整下载地址</div>
+        <el-input v-model="downloadURL" readonly type="textarea" :rows="3" resize="none"></el-input>
+        <div class="url-meta" v-if="urlExpiresIn">有效期 {{ urlExpiresIn }}</div>
+      </div>
+      <template #footer>
+        <span class="dialog-footer">
+          <el-button @click="urlDialog = false">关闭</el-button>
+          <el-button type="primary" :disabled="!downloadURL" @click="onCopyURL">复制地址</el-button>
         </span>
       </template>
     </el-dialog>
@@ -79,7 +139,10 @@
 import { ref, reactive, computed, watch, nextTick, onMounted } from 'vue'
 import { Plus } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElLoading, ElDialog } from 'element-plus'
-import { getMCPKeys, addMCPKey, updateMCPKey, deleteMCPKey, reissueMCPKeyTicket } from '@/api'
+import {
+  getMCPKeys, addMCPKey, updateMCPKey, deleteMCPKey, reissueMCPKeyTicket, getMCPKeyDownloadURL,
+  getMCPDefaultCDPHTTP, setMCPDefaultCDPHTTP, getMCPTicketTTL, setMCPTicketTTL
+} from '@/api'
 import { useBreakpoint } from '@/utils/useBreakpoint'
 
 const { isMobile } = useBreakpoint()
@@ -117,9 +180,29 @@ const loading = ref(false)
 const list = ref([])
 const envBindingCount = ref(0)
 
+const defaultHTTP = ref('')
+const envHttp = ref('')
+const envShadowed = ref(false)
+const defaultHTTPLoading = ref(false)
+
+const ticketTTL = ref('')
+const ttlEnvTtl = ref('')
+const ttlEnvShadowed = ref(false)
+const ticketEffective = ref('')
+const ttlSource = ref('')
+const ticketTTLLoading = ref(false)
+const ttlSourceText = computed(() => ({
+  backend: '后台设置', env: '环境变量', default: '默认值'
+}[ttlSource.value] || '默认'))
+
 const formDialog = ref(false)
 const formRef = ref(null)
 const form = reactive({})
+
+const urlDialog = ref(false)
+const urlLoading = ref(false)
+const downloadURL = ref('')
+const urlExpiresIn = ref('')
 
 const rules = computed(() => ({
   name: [{ required: true, message: '请输入配置名', trigger: 'blur' }],
@@ -130,7 +213,11 @@ watch(
   () => props.modelValue,
   (val) => {
     visible.value = val
-    if (val) fetchList()
+    if (val) {
+      fetchList()
+      fetchDefaultHTTP()
+      fetchTicketTTL()
+    }
   }
 )
 
@@ -139,8 +226,66 @@ const handleClose = () => {
 }
 
 onMounted(() => {
-  if (props.inline) fetchList()
+  if (props.inline) {
+    fetchList()
+    fetchDefaultHTTP()
+    fetchTicketTTL()
+  }
 })
+
+const fetchTicketTTL = async () => {
+  try {
+    const res = await getMCPTicketTTL()
+    if (res) {
+      ticketTTL.value = res.ticketTtl || ''
+      ttlEnvTtl.value = res.envTtl || ''
+      ttlEnvShadowed.value = !!res.envShadowed
+      ticketEffective.value = res.effective || ''
+      ttlSource.value = res.source || ''
+    }
+  } catch (err) {
+    console.error(err)
+  }
+}
+
+const onSaveTicketTTL = async () => {
+  ticketTTLLoading.value = true
+  try {
+    await setMCPTicketTTL(ticketTTL.value)
+    ElMessage.success('票据有效期已保存')
+    await fetchTicketTTL()
+  } catch (err) {
+    if (!err?.silent) ElMessage.error('保存失败：' + (err?.message || err))
+  } finally {
+    ticketTTLLoading.value = false
+  }
+}
+
+const fetchDefaultHTTP = async () => {
+  try {
+    const res = await getMCPDefaultCDPHTTP()
+    if (res) {
+      defaultHTTP.value = res.defaultHttp || ''
+      envHttp.value = res.envHttp || ''
+      envShadowed.value = !!res.envShadowed
+    }
+  } catch (err) {
+    console.error(err)
+  }
+}
+
+const onSaveDefaultHTTP = async () => {
+  defaultHTTPLoading.value = true
+  try {
+    await setMCPDefaultCDPHTTP(defaultHTTP.value)
+    ElMessage.success('全局默认地址已保存')
+    await fetchDefaultHTTP()
+  } catch (err) {
+    if (!err?.silent) ElMessage.error('保存失败：' + (err?.message || err))
+  } finally {
+    defaultHTTPLoading.value = false
+  }
+}
 
 const fetchList = async () => {
   loading.value = true
@@ -157,7 +302,7 @@ const fetchList = async () => {
 }
 
 const onAddClick = () => {
-  Object.assign(form, { _id: undefined, key: '', groupName: '', name: '', slug: '' })
+  Object.assign(form, { _id: undefined, key: '', groupName: '', name: '', slug: '', cdpHttp: '' })
   formDialog.value = true
   nextTick(() => {
     formRef.value && formRef.value.clearValidate()
@@ -170,7 +315,8 @@ const onEditClick = (row) => {
     key: '',
     groupName: row.groupName,
     name: row.name,
-    slug: row.slug
+    slug: row.slug,
+    cdpHttp: row.cdpHttp || ''
   })
   formDialog.value = true
   nextTick(() => {
@@ -191,7 +337,8 @@ const onFormConfirm = async () => {
       const payload = {
         groupName: form.groupName,
         name: form.name,
-        slug: form.slug
+        slug: form.slug,
+        cdpHttp: form.cdpHttp
       }
       if (form._id) {
         payload.id = form._id
@@ -212,6 +359,36 @@ const onFormConfirm = async () => {
       loadingInstance.close()
     }
   })
+}
+
+const onDownloadUrlClick = async (row) => {
+  if (row.source !== 'db') {
+    ElMessage.info('环境变量来源的 key 需在容器启动参数里获取凭据')
+    return
+  }
+  urlDialog.value = true
+  downloadURL.value = ''
+  urlExpiresIn.value = ''
+  urlLoading.value = true
+  try {
+    const res = await getMCPKeyDownloadURL(row._id)
+    downloadURL.value = res?.url || ''
+    urlExpiresIn.value = res?.expiresIn || ''
+  } catch (err) {
+    if (!err?.silent) ElMessage.error('获取下载地址失败：' + (err?.message || err))
+  } finally {
+    urlLoading.value = false
+  }
+}
+
+const onCopyURL = async () => {
+  if (!downloadURL.value) return
+  try {
+    await navigator.clipboard.writeText(downloadURL.value)
+    ElMessage.success('下载地址已复制')
+  } catch (e) {
+    ElMessage.warning('自动复制失败，请手动选中上方地址复制')
+  }
 }
 
 const onReissueClick = async (row) => {
@@ -270,6 +447,50 @@ const onDeleteClick = (row) => {
   flex: 1 1 320px;
   min-width: 0;
 }
+.default-http-panel {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--el-fill-color-lighter);
+  .dh-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .dh-info {
+    flex: 1 1 220px;
+    min-width: 0;
+  }
+  .dh-label {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .dh-tip {
+    margin-top: 4px;
+    color: $text-color2;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .dh-controls {
+    display: flex;
+    gap: 8px;
+    flex: 0 1 420px;
+    min-width: 240px;
+  }
+  .dh-env {
+    margin-top: 10px;
+    color: $text-color2;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .ttl-row {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--el-border-color-lighter);
+  }
+}
 .key-table-wrap {
   height: min(386px, 46vh);
   margin-top: 15px;
@@ -283,6 +504,27 @@ const onDeleteClick = (row) => {
   margin-top: 12px;
   color: $text-color2;
   font-size: 13px;
+}
+.form-tip {
+  margin-top: 4px;
+  color: $text-color2;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.url-dialog-body {
+  .url-alert {
+    margin-bottom: 16px;
+  }
+  .url-label {
+    margin-bottom: 8px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .url-meta {
+    margin-top: 8px;
+    color: $text-color2;
+    font-size: 12px;
+  }
 }
 .delete {
   color: $red-color;

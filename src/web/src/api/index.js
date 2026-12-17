@@ -96,6 +96,29 @@ export const deleteMCPKey = (id) => {
   return request.post(`/delete_mcp_key`, { id })
 }
 
+// 为某个 key 生成带短期票据的完整下载地址（不含长期 key）
+export const getMCPKeyDownloadURL = (id) => {
+  return request.get(`/get_mcp_key_download_url`, { params: { id } })
+}
+
+// 全局默认 MCP 连接地址：key 没单独配「连接地址」时用它
+export const getMCPDefaultCDPHTTP = () => {
+  return request.get(`/get_mcp_default_cdp_http`)
+}
+
+export const setMCPDefaultCDPHTTP = (http) => {
+  return request.post(`/set_mcp_default_cdp_http`, { http })
+}
+
+// 票据有效期（下载脚本里签的票据 TTL）：后台设置优先于 MCP_SHIM_TICKET_TTL
+export const getMCPTicketTTL = () => {
+  return request.get(`/get_mcp_ticket_ttl`)
+}
+
+export const setMCPTicketTTL = (ttl) => {
+  return request.post(`/set_mcp_ticket_ttl`, { ttl })
+}
+
 // 加密主密钥后台托管：状态查询 + 一键初始化（落盘 DATA_DIR，启动自动读取）
 export const getMCPEncKeyStatus = () => {
   return request.get(`/get_mcp_enckey_status`)

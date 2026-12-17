@@ -410,13 +410,29 @@ curl -fsS 'http://<宿主机>:10102/chrome-mcp-1?token=key1' -o chrome-mcp-1 && 
 票据，把票据写进脚本的 `CDP_TOKEN` 默认值；长期 key 只用于这一次下载鉴权，不落盘、
 不出现在脚本里。票据在有效期内可反复使用（支持重连），脚本被拷走也只在票据有效期内
 可用。票据到期或 manager 重启后（票据存在内存里）脚本会鉴权失败，拿长期 key 重新下载
-一张即可。有效期由 `MCP_SHIM_TICKET_TTL` 控制，默认 24 小时。
+一张即可。有效期可在后台 Key 管理页顶部「票据有效期」设置（优先级最高），未设置时取
+`MCP_SHIM_TICKET_TTL`，两者都没有则默认 24 小时。
 
 **在后台 Key 管理页续期。** 管理界面「Key 管理」弹窗里，每条 DB 来源的 key 都有一列
 「续期」按钮。点一下后端就用库里该 key 重新签一张票据、下发一份新的预填脚本（文件名
 沿用该 key 的下载后缀），浏览器直接下载；长期 key 全程只在内存里解密一次用来签票据，
 不会回给前端、也不写进脚本。环境变量来源的 key 在库里没有密文，按钮会提示到启动参数里
 更新。票据到期或 manager 重启后，让使用方重新点「续期」拿新脚本即可，不用再手工填长期 key。
+
+**每个 key 单独设置连接地址 + 生成下载地址。** 管理界面「Key 管理」弹窗里，添加/编辑表单
+多一项「连接地址」（对应脚本里的 `CDP_HTTP`），填外部使用方实际能访问到 manager 的地址
+（如 `http://192.168.1.10:10102`）；留空则沿用下面 `CDP_HTTP` 的自动推断规则。列表新增
+「下载地址」按钮，点一下后端用该 key 签一张短期票据、拼出一条可直接 `curl` 的完整下载地址
+（形如 `http://<host>:10102/chrome-mcp-<slug>?token=<票据>`），对话框里可一键复制。这条地址里
+只有票据、没有长期 key，复制到任何机器都能下载到该 key 的预填脚本；票据到期或 manager 重启
+后地址失效，重新点「下载地址」拿一条新的即可。
+
+**后台两项全局设置。** Key 管理弹窗顶部还有两项全局设置，保存即写数据库（`mcp_settings`
+表）并对所有 key 生效：
+- **全局默认 MCP 地址**：key 没单独配「连接地址」时用它，优先级高于 `MCP_SHIM_CDP_URL`；
+  留空则回落到 env 或按访问地址推断。
+- **票据有效期**：下载脚本里票据的 TTL（Go duration 写法，默认 `24h`），优先级高于
+  `MCP_SHIM_TICKET_TTL`；留空恢复默认。设置区会显示当前生效值与来源，以及被遮蔽的 env 值。
 
 | 请求 | 结果 |
 | --- | --- |
@@ -432,9 +448,11 @@ curl -fsS 'http://<宿主机>:10102/chrome-mcp-1?token=key1' -o chrome-mcp-1 && 
 就该留空，`/cdp` 会落到该 key 绑定的配置。`CDP_TOKEN` 里是短期票据而非长期 key。环境变量
 优先级高于脚本里的默认值，所以模块自己设了 `MCP_CDP_HTTP` / `MCP_CDP_TOKEN` 时仍以模块为准。
 
-`CDP_HTTP` 的取值顺序：`MCP_SHIM_CDP_URL`（显式指定，原样使用）→ `MCP_HTTP_ADDR` 里的
-端口拼到本次请求的 Host 上 → `http://<请求 Host>`。一律给明文 `http://`，因为 puppeteer
-只认 `ws://`；经 3001（HTTPS）下载时也会被改写成明文端口。
+`CDP_HTTP` 的取值顺序（取第一个可用的）：后台给该 key 配的「连接地址」（若非空，原样使用）→
+后台 Key 管理页顶部的「全局默认 MCP 地址」（对所有没单独配地址的 key 生效）→
+`MCP_SHIM_CDP_URL`（显式指定，原样使用）→ `MCP_HTTP_ADDR` 里的端口拼到本次请求的 Host 上 →
+`http://<请求 Host>`。全局默认地址非空时优先于 `MCP_SHIM_CDP_URL`，页面上会提示这种遮蔽关系。
+一律给明文 `http://`，因为 puppeteer 只认 `ws://`；经 3001（HTTPS）下载时也会被改写成明文端口。
 
 **`chmod +x` 不能省。** HTTP 响应不携带权限位，`curl -o` 建出来的文件权限由 umask 决定
 （通常是 `0644` / `0664`），没有执行位。模块拿这个路径去 `spawn` 时内核直接返回
@@ -788,7 +806,7 @@ Streamable HTTP（先正常运行程序）：
 | `MCP_AUTOLAUNCH` | `0` | 设为 `1` 时容器启动后自动 launch `MCP_KEYS` 建出来的每个配置。默认关闭，客户端仍按需调 `launch_profile` |
 | `MCP_KEY_SLUGS` | 空 | `/chrome-mcp-<slug>` 的文件名后缀，JSON 对象，形如 `{"key1":"1","key2":"2"}`。只影响下载文件名，不参与鉴权；未配置的 token 用 token 本身。需与 `MCP_KEYS` 一起用 |
 | `MCP_SHIM_CDP_URL` | 空 | 预填版脚本里写死的 `CDP_HTTP`（manager 地址）。不设时按请求 Host 加 `MCP_HTTP_ADDR` 的端口推断；必须给明文 `http://` |
-| `MCP_SHIM_TICKET_TTL` | `24h` | 预填进下载脚本的短期票据有效期，Go duration 写法（如 `12h` / `30m` / `1h30m`）。票据存在内存里，manager 重启即失效；到期或重启后需用长期 key 重新下载。解析失败或 ≤0 时回退 `24h` |
+| `MCP_SHIM_TICKET_TTL` | `24h` | 预填进下载脚本的短期票据有效期，Go duration 写法（如 `12h` / `30m` / `1h30m`）。后台 Key 管理页的「票据有效期」设置优先于此变量。票据存在内存里，manager 重启即失效；到期或重启后需用长期 key 重新下载。解析失败或 ≤0 时回退默认值 |
 | `MCP_HTTP_ADDR` | `0.0.0.0:10102` | 外部直连监听地址；设为 `127.0.0.1:10102` 仅本机可用，设为 `off` 关闭。空值按默认处理，`0` / `false` 与 `off` 等价 |
 | `MCP_SHIM_PATH` | `/usr/local/bin/chrome-mcp` | `/chrome-mcp` 要下发的脚本在本机的位置。镜像里已放在默认路径，只在自建镜像改了位置时才需要设 |
 | `CHROME_SANDBOX` | `auto` | 控制 Chromium 沙箱，见下方说明 |
@@ -960,11 +978,16 @@ Android 上还要放在可执行目录（Termux 的 `$PREFIX/bin` 等），`/sdc
 
 按顺序取第一个可用的：
 
-1. `MCP_SHIM_CDP_URL`（原样使用，去掉末尾 `/`）；
-2. `MCP_HTTP_ADDR` 里的端口，配到**本次请求的 Host** 上——所以从手机访问
+1. key 单独配的「连接地址」（Key 管理页添加/编辑表单里填的，设了就原样使用）；
+2. 后台**全局默认 MCP 地址**（Key 管理页顶部设置，对所有没单独配地址的 key 生效；非空时优先于 `MCP_SHIM_CDP_URL`）；
+3. `MCP_SHIM_CDP_URL`（原样使用，去掉末尾 `/`）；
+4. `MCP_HTTP_ADDR` 里的端口，配到**本次请求的 Host** 上——所以从手机访问
    `http://192.168.1.10:10102/chrome-mcp-1` 拿到的就是 `http://192.168.1.10:10102`；
-3. `MCP_HTTP_ADDR=off` 时退回**请求自己的端口**（例如经 3000 下载就给 `http://<host>:3000`）；
-4. 请求也没带端口时给 `http://<host>`。
+5. `MCP_HTTP_ADDR=off` 时退回**请求自己的端口**（例如经 3000 下载就给 `http://<host>:3000`）；
+6. 请求也没带端口时给 `http://<host>`。
+
+后台「全局默认 MCP 地址」的设置入口在 Key 管理弹窗顶部，填好点「保存」即写入数据库
+（`mcp_settings` 表，键 `default_cdp_http`），留空点保存则清空、回落到下面的推断规则。
 
 一律是明文 `http://`，哪怕你从 3001（HTTPS）下载——puppeteer 的正则
 `/^DevTools listening on (ws:\/\/.*)$/` 只认 `ws://`，给 `wss://` 会一直等到 25s 超时。

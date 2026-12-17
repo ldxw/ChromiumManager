@@ -74,8 +74,13 @@ func initDB() {
 			group_name TEXT NOT NULL DEFAULT '',
 			name TEXT NOT NULL DEFAULT '',
 			slug TEXT NOT NULL DEFAULT '',
+			cdp_http TEXT NOT NULL DEFAULT '',
 			created_at INTEGER,
 			updated_at INTEGER
+		);
+		CREATE TABLE IF NOT EXISTS mcp_settings (
+			k TEXT PRIMARY KEY,
+			v TEXT NOT NULL DEFAULT ''
 		);
 		CREATE INDEX IF NOT EXISTS idx_profiles_group_id ON profiles(group_id);
 		CREATE INDEX IF NOT EXISTS idx_profiles_proxy ON profiles(proxy);
@@ -83,5 +88,28 @@ func initDB() {
 	`)
 	if err != nil {
 		log.Fatalf("[DB] failed to init schema: %v", err)
+	}
+
+	// 老库升级：mcp_keys 在建表后才加的 cdp_http 列，用 table_info 判存后补齐。
+	if cols, err := db.Query("PRAGMA table_info(mcp_keys)"); err == nil {
+		hasCDPHTTP := false
+		for cols.Next() {
+			var cid int
+			var name, ctype string
+			var notnull, pk int
+			var dflt any
+			if err := cols.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+				continue
+			}
+			if name == "cdp_http" {
+				hasCDPHTTP = true
+			}
+		}
+		cols.Close()
+		if !hasCDPHTTP {
+			if _, err := db.Exec("ALTER TABLE mcp_keys ADD COLUMN cdp_http TEXT NOT NULL DEFAULT ''"); err != nil {
+				log.Printf("[DB] failed to add mcp_keys.cdp_http: %v", err)
+			}
+		}
 	}
 }

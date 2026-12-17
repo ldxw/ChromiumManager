@@ -44,6 +44,7 @@ type mcpBinding struct {
 	groupName string // 配置所在分组名
 	name      string // 配置名
 	slug      string // 下载伪装脚本时的文件名后缀，默认取 token
+	cdpHTTP   string // 写进下载脚本的 MCP/CDP 连接地址，空表示下载时按请求地址推断
 }
 
 // String 用于日志与报错，跨组时带上分组名，避免两个组下的同名配置看起来一样。
@@ -230,16 +231,16 @@ func boundToolPresentation(name string, t mcpTool) (map[string]any, string) {
 // 返回 (true, nil) 表示 DB 中有可用 key，调用方据此跳过环境变量兜底；
 // 返回 (false, nil) 表示表里没有 key（或全部解密失败），应回退环境变量。
 func loadDBMCPBindings() (bool, error) {
-	rows, err := db.Query(`SELECT key_ciphertext, group_name, name, slug FROM mcp_keys ORDER BY id`)
+	rows, err := db.Query(`SELECT key_ciphertext, group_name, name, slug, cdp_http FROM mcp_keys ORDER BY id`)
 	if err != nil {
 		// 表不存在（老库未升级）时当作没有 DB key，回退环境变量。
 		return false, nil
 	}
-	type dbRow struct{ ct, group, name, slug string }
+	type dbRow struct{ ct, group, name, slug, cdpHTTP string }
 	var items []dbRow
 	for rows.Next() {
 		var it dbRow
-		if err := rows.Scan(&it.ct, &it.group, &it.name, &it.slug); err != nil {
+		if err := rows.Scan(&it.ct, &it.group, &it.name, &it.slug, &it.cdpHTTP); err != nil {
 			rows.Close()
 			return false, err
 		}
@@ -298,7 +299,8 @@ func loadDBMCPBindings() (bool, error) {
 		}
 		usedSlug[slug] = token
 
-		b := &mcpBinding{token: token, groupName: group, name: name, slug: slug}
+		b := &mcpBinding{token: token, groupName: group, name: name, slug: slug,
+			cdpHTTP: strings.TrimSpace(it.cdpHTTP)}
 		gid, err := groupID(group)
 		if err != nil {
 			return false, err

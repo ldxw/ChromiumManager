@@ -2,30 +2,22 @@ package main
 
 import (
 	"crypto/subtle"
-	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// 预填脚本里写死的票据有效期。默认 24h，可用 MCP_SHIM_TICKET_TTL 覆盖
+// 预填脚本里写死的票据有效期。默认 24h，后台设置优先，其次 MCP_SHIM_TICKET_TTL
 // （Go duration 写法，如 12h / 30m / 1h30m）。到期或 manager 重启后脚本失效，
-// 需要用长期 key 重新下载一张。解析失败时退回默认值并记日志。
+// 需要用长期 key 重新下载一张。解析失败时逐级回落并记日志（见 resolveTicketTTL）。
 const defaultShimTicketTTL = 24 * time.Hour
 
 func shimTicketTTL() time.Duration {
-	v := strings.TrimSpace(os.Getenv("MCP_SHIM_TICKET_TTL"))
-	if v == "" {
-		return defaultShimTicketTTL
-	}
-	d, err := time.ParseDuration(v)
-	if err != nil || d <= 0 {
-		log.Printf("[MCP] WARNING: MCP_SHIM_TICKET_TTL=%q 不是有效时长，回退到 %s", v, defaultShimTicketTTL)
-		return defaultShimTicketTTL
-	}
+	d, _, _, _ := resolveTicketTTL()
 	return d
 }
 
@@ -80,6 +72,11 @@ func shimCredential(r *http.Request) string {
 //   - 未启用 MCP_KEYS 时只认 MCP_TOKEN，没设 token 就给通用脚本
 func shimTarget(r *http.Request, slug string) (*shimPrefill, int, string) {
 	cred := shimCredential(r)
+	// 后台「下载地址」里放的是短期票据（不是长期 key），先解回长期 key 再走
+	// 下面的正常鉴权；长期 key 原样进来时 resolveTicket 落空，不受影响。
+	if resolved, _, ok := resolveTicket(cred); ok {
+		cred = resolved
+	}
 
 	if !mcpKeys.enabled() {
 		// 单 token 模式：slug 没有意义，给了就是拼错了。
@@ -112,19 +109,48 @@ func shimTarget(r *http.Request, slug string) (*shimPrefill, int, string) {
 		return nil, http.StatusForbidden, "该凭据只能下载自己的文件（chrome-mcp-" + b.slug + "）"
 	}
 
-	return &shimPrefill{token: shimTicket(b.token, b.profileID), httpBase: shimHTTPBase(r), slug: b.slug}, 0, ""
+	return &shimPrefill{token: shimTicket(b.token, b.profileID), httpBase: keyHTTPBase(r, b.cdpHTTP), slug: b.slug}, 0, ""
+}
+
+// keyHTTPBase 取某个 key 写进脚本的 manager 地址：该 key 配了 cdp_http 就用它，
+// 留空则回退到按请求地址推断的 shimHTTPBase。这样每个使用方可以填自己的可达地址。
+func keyHTTPBase(r *http.Request, cdpHTTP string) string {
+	if v := strings.TrimSpace(cdpHTTP); v != "" {
+		return strings.TrimRight(v, "/")
+	}
+	return shimHTTPBase(r)
+}
+
+// normalizeCDPHTTP 校验后台填的连接地址。留空表示自动推断；非空必须是
+// http(s):// 开头且带主机，去掉结尾斜杠。返回规范化值与错误提示（空串表示通过）。
+func normalizeCDPHTTP(v string) (string, string) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", ""
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", "连接地址必须是 http:// 或 https:// 开头且带主机，或留空自动推断"
+	}
+	return strings.TrimRight(v, "/"), ""
 }
 
 // shimHTTPBase 推出写进脚本的 manager 地址。
 //
 // 预填版必须给明文地址：puppeteer 只解析 ws://，拿到 wss:// 会一直等到超时。
-// 所以这里不沿用请求的 scheme，而是按下面顺序取：
+// 所以这里不沿用请求的 scheme，而是按下面顺序取（取第一个可用的）：
 //
+//	后台全局默认地址  后台设置的默认连接地址（对没单独配 cdp_http 的 key 生效）
 //	MCP_SHIM_CDP_URL  显式指定，原样使用（内网域名/隧道场景）
 //	MCP_HTTP_ADDR     形如 0.0.0.0:10102，取其中的端口配到请求的 Host 上
 //	请求 Host 自带端口 沿用该端口（经 nginx 的 3000/3001 或自定义端口访问）
 //	其余              http://<请求 Host>（80/443，脚本侧仍走明文）
+//
+// 注意：per-key 的 cdp_http 在调用方 keyHTTPBase 里优先于这里的所有来源。
 func shimHTTPBase(r *http.Request) string {
+	if v := mcpDefaultCDPHTTP(); v != "" {
+		return v
+	}
 	if v := strings.TrimSpace(os.Getenv("MCP_SHIM_CDP_URL")); v != "" {
 		return strings.TrimRight(v, "/")
 	}

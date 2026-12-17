@@ -319,6 +319,13 @@ func startServer() {
 	mux.HandleFunc("POST /update_mcp_key", updateMCPKey)
 	mux.HandleFunc("POST /delete_mcp_key", deleteMCPKey)
 	mux.HandleFunc("POST /reissue_mcp_key_ticket", reissueMCPKeyTicket)
+	mux.HandleFunc("GET /get_mcp_key_download_url", getMCPKeyDownloadURL)
+	// 后台全局默认 MCP 连接地址：key 没单独配地址时用它
+	mux.HandleFunc("GET /get_mcp_default_cdp_http", getMCPDefaultCDPHTTP)
+	mux.HandleFunc("POST /set_mcp_default_cdp_http", setMCPDefaultCDPHTTP)
+	// 后台票据有效期：默认 24h，key 下载脚本里签的票据 TTL
+	mux.HandleFunc("GET /get_mcp_ticket_ttl", getMCPTicketTTL)
+	mux.HandleFunc("POST /set_mcp_ticket_ttl", setMCPTicketTTL)
 	// 加密主密钥后台托管：状态查询 + 一键初始化 + 密钥丢失时强制重建（落盘到 DATA_DIR，启动自动读取）
 	mux.HandleFunc("GET /get_mcp_enckey_status", getMCPEncKeyStatus)
 	mux.HandleFunc("POST /init_mcp_enckey", initMCPEncKey)
