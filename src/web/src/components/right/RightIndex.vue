@@ -2,10 +2,16 @@
   <div class="right">
     <div class="header">
       <div class="title">
-        <el-icon v-if="isTablet" class="menu-btn" @click="openGroupDrawer">
+        <el-icon v-if="isTablet && !isMobile" class="menu-btn" @click="openGroupDrawer">
           <Expand />
         </el-icon>
         <span>配置列表</span>
+        <el-button v-if="!isMobile" text bg size="small" :icon="Key" class="key-manage-btn" @click="keyDialog = true">
+          Key 管理
+        </el-button>
+        <el-button v-if="!isMobile" text bg size="small" :icon="Lock" class="key-manage-btn" @click="masterKeyDialog = true">
+          主密钥
+        </el-button>
       </div>
       <div class="form">
         <el-input
@@ -62,24 +68,30 @@
     </div>
     <Content ref="contentRef" />
     <ProxyManagement v-model="proxyDialog" @change="fetchProxies" @select="onProxySelect" />
+    <KeyManagement v-model="keyDialog" />
+    <MasterKeySetup v-model="masterKeyDialog" />
   </div>
 </template>
 
 <script setup>
 import { inject, provide, reactive, ref, computed, watch, onMounted } from 'vue'
-import { Search, Refresh, Plus, ArrowDown, CircleClose, Expand } from '@element-plus/icons-vue'
+import { Search, Refresh, Plus, ArrowDown, CircleClose, Expand, Key, Lock } from '@element-plus/icons-vue'
 import { getProxies } from '@/api'
 import { useBreakpoint } from '@/utils/useBreakpoint'
 
 import Content from './RightContent.vue'
 import ProxyManagement from './ProxyManagement.vue'
+import KeyManagement from './KeyManagement.vue'
+import MasterKeySetup from './MasterKeySetup.vue'
 
 const activeGroupId = inject('activeGroupId')
 const openGroupDrawer = inject('openGroupDrawer', () => {})
-const { isTablet } = useBreakpoint()
+const { isTablet, isMobile } = useBreakpoint()
 
 let contentRef = ref(null)
 let proxyDialog = ref(false)
+let keyDialog = ref(false)
+let masterKeyDialog = ref(false)
 let proxies = ref([])
 let model = reactive({
   condition: { proxyId: '', keyword: '' }
@@ -215,6 +227,11 @@ const onAddClick = () => {
         font-size: 22px;
         cursor: pointer;
         color: $text-color2;
+      }
+
+      .key-manage-btn {
+        font-size: 13px;
+        white-space: nowrap;
       }
     }
 

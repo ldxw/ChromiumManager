@@ -66,6 +66,8 @@ func newMCPServer() *mcpServer {
 	registerReadOnlyTools(s)
 	registerWriteTools(s)
 	registerBrowserTools(s)
+	registerCollabTools(s)
+	registerObserveTools(s)
 	if isDestructiveEnabled() {
 		registerDestructiveTools(s)
 	}
@@ -209,7 +211,7 @@ func (r mcpImageResult) toolResult() map[string]any {
 	return map[string]any{
 		"content": []map[string]any{
 			{"type": "image", "data": r.Data, "mimeType": r.MimeType},
-			{"type": "text", "text": fmt.Sprintf("PNG %d 字节\nURL: %s\n标题: %s", r.Bytes, r.URL, r.Title)},
+			{"type": "text", "text": fmt.Sprintf("PNG %d 字节\nURL: %s\n标题: %s", r.Bytes, redactText(r.URL), redactText(r.Title))},
 		},
 		"isError": false,
 	}
@@ -232,7 +234,7 @@ func toolTextResult(v any) map[string]any {
 		}
 	}
 	return map[string]any{
-		"content": []map[string]any{{"type": "text", "text": text}},
+		"content": []map[string]any{{"type": "text", "text": redactText(text)}},
 		"isError": false,
 	}
 }

@@ -1,11 +1,5 @@
 <template>
-  <el-dialog
-    v-model="visible"
-    title="代理列表"
-    width="800"
-    class="responsive-dialog"
-    :before-close="handleClose"
-  >
+  <component :is="props.inline ? 'div' : ElDialog" v-bind="dialogBindings" class="responsive-dialog" :class="props.inline ? 'inline-panel' : ''">
     <div class="proxy-header">
       <el-input
         v-model="keyword"
@@ -173,13 +167,13 @@
         </span>
       </template>
     </el-dialog>
-  </el-dialog>
+  </component>
 </template>
 
 <script setup>
-import { ref, reactive, watch, nextTick } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onMounted } from 'vue'
 import { Plus, Search } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox, ElLoading } from 'element-plus'
+import { ElMessage, ElMessageBox, ElLoading, ElDialog } from 'element-plus'
 import { getProxies, getProxy, addProxy, updateProxy, deleteProxy } from '@/api'
 import { languages, timezones } from '@/utils/constants'
 import { openMapPicker, viewMapLocation } from '@/utils/mapPicker'
@@ -192,8 +186,27 @@ const props = defineProps({
   modelValue: {
     type: Boolean,
     default: false
+  },
+  inline: {
+    type: Boolean,
+    default: false
   }
 })
+
+const dialogBindings = computed(() =>
+  props.inline
+    ? {}
+    : {
+        modelValue: visible.value,
+        'onUpdate:modelValue': (v) => {
+          visible.value = v
+          emit('update:modelValue', v)
+        },
+        title: '代理列表',
+        width: 800,
+        beforeClose: handleClose
+      }
+)
 
 const emit = defineEmits(['update:modelValue', 'change', 'select'])
 
@@ -239,6 +252,10 @@ watch(
 const handleClose = () => {
   emit('update:modelValue', false)
 }
+
+onMounted(() => {
+  if (props.inline) fetchList()
+})
 
 const fetchList = async () => {
   loading.value = true

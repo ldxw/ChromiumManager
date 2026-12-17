@@ -2,6 +2,7 @@
   <div class="content">
     <div ref="listRef" class="list">
       <el-table
+        v-if="!isTablet"
         ref="tableRef"
         :data="listView"
         highlight-current-row
@@ -101,6 +102,74 @@
           <el-empty description="暂无数据"></el-empty>
         </template>
       </el-table>
+      <div v-else class="card-list">
+        <el-empty v-if="!listView.length" description="暂无数据"></el-empty>
+        <div
+          v-for="row in listView"
+          :key="row._id"
+          class="profile-card"
+          :class="{ running: runningSet.has(row._id) }"
+        >
+          <div class="card-head">
+            <span class="card-name" :title="row.name">{{ row.name }}</span>
+            <el-tag :type="runningSet.has(row._id) ? 'success' : 'info'" size="small" effect="dark">
+              {{ runningSet.has(row._id) ? '运行中' : '未运行' }}
+            </el-tag>
+          </div>
+          <div class="card-meta">
+            <div v-if="row.proxyName" class="meta-line">
+              <span class="meta-k">代理</span><span class="meta-v">{{ row.proxyName }}</span>
+            </div>
+            <div v-if="row.ip" class="meta-line">
+              <span class="meta-k">IP</span><span class="meta-v">{{ row.ip }}</span>
+            </div>
+            <div v-if="row.lang" class="meta-line">
+              <span class="meta-k">语言</span><span class="meta-v">{{ row.lang }}</span>
+            </div>
+            <div v-if="row.timezone" class="meta-line">
+              <span class="meta-k">时区</span><span class="meta-v">{{ row.timezone }}</span>
+            </div>
+          </div>
+          <div class="card-actions">
+            <template v-if="runningSet.has(row._id)">
+              <el-button type="success" size="small" @click="onShowClick(row)">激活</el-button>
+              <el-button type="danger" size="small" @click="onStopClick(row)">关闭</el-button>
+              <el-button size="small" @click="onEditClick(row)">编辑</el-button>
+            </template>
+            <template v-else>
+              <el-button type="primary" size="small" @click="onLaunchClick(row)">启动</el-button>
+              <el-button size="small" @click="onEditClick(row)">编辑</el-button>
+              <el-button size="small" class="delete" @click="onDeleteClick(row)">删除</el-button>
+            </template>
+          </div>
+          <div class="card-tools">
+            <el-button
+              text
+              size="small"
+              :disabled="runningSet.has(row._id)"
+              @click="onCookieImport(row)"
+            >
+              <el-icon><Upload /></el-icon> 导入 Cookie
+            </el-button>
+            <el-button
+              text
+              size="small"
+              :disabled="runningSet.has(row._id)"
+              @click="onCookieExport(row)"
+            >
+              <el-icon><Download /></el-icon> 导出 Cookie
+            </el-button>
+            <el-button
+              v-if="row.location"
+              text
+              size="small"
+              @click="viewMapLocation(row.location)"
+            >
+              <el-icon><Location /></el-icon> 定位
+            </el-button>
+          </div>
+        </div>
+      </div>
     </div>
     <div class="pagination">
       <el-pagination
@@ -567,7 +636,9 @@ watch(activeGroupId, (newVal) => {
 
 const getPageSize = () => {
   const h = listRef.value?.offsetHeight || 0
-  const size = Math.floor((h - 40) / 41.38)
+  // 平板与手机是卡片列表，单卡约 140px；桌面表格行约 41.38px。
+  const rowHeight = isTablet.value ? 140 : 41.38
+  const size = Math.floor((h - 40) / rowHeight)
   return size > 0 ? size : 5
 }
 
@@ -966,6 +1037,96 @@ defineExpose({
 
       .delete {
         color: $red-color;
+      }
+    }
+
+    .card-list {
+      height: 100%;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 8px 10px;
+
+      .profile-card {
+        background-color: $white-color;
+        border: $border1;
+        border-radius: 8px;
+        padding: 12px;
+        margin-bottom: 10px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+
+        &.running {
+          border-left: 4px solid var(--el-color-success);
+        }
+      }
+
+      .card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+
+      .card-name {
+        font-size: 15px;
+        font-weight: 600;
+        color: $text-color1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .card-meta {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 2px 12px;
+        margin-bottom: 10px;
+      }
+
+      .meta-line {
+        display: flex;
+        gap: 6px;
+        font-size: 12px;
+        line-height: 18px;
+        min-width: 0;
+      }
+
+      .meta-k {
+        color: $text-color2;
+        flex: 0 0 auto;
+      }
+
+      .meta-v {
+        color: $text-color1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .card-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+
+        .el-button + .el-button {
+          margin-left: 0;
+        }
+
+        .delete {
+          color: $red-color;
+        }
+      }
+
+      .card-tools {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px 8px;
+        margin-top: 4px;
+
+        .el-button {
+          padding: 4px 2px;
+          font-size: 12px;
+        }
       }
     }
   }

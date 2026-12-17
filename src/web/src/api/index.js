@@ -78,3 +78,66 @@ export const updateProxy = (data) => {
 export const deleteProxy = (id) => {
   return request.post(`/delete_proxy`, { id })
 }
+
+// MCP key APIs（AES-GCM 加密存储，列表只回脱敏前缀）
+export const getMCPKeys = () => {
+  return request.get(`/get_mcp_keys`)
+}
+
+export const addMCPKey = (data) => {
+  return request.post(`/add_mcp_key`, data)
+}
+
+export const updateMCPKey = (data) => {
+  return request.post(`/update_mcp_key`, data)
+}
+
+export const deleteMCPKey = (id) => {
+  return request.post(`/delete_mcp_key`, { id })
+}
+
+// 加密主密钥后台托管：状态查询 + 一键初始化（落盘 DATA_DIR，启动自动读取）
+export const getMCPEncKeyStatus = () => {
+  return request.get(`/get_mcp_enckey_status`)
+}
+
+export const initMCPEncKey = () => {
+  return request.post(`/init_mcp_enckey`)
+}
+
+// 密钥丢失/损坏时强制重建：清掉旧密文、生成新主密钥（旧加密 key 全部作废）
+export const rebuildMCPEncKey = () => {
+  return request.post(`/rebuild_mcp_enckey`)
+}
+
+// 续期：后端重新签发一张票据并直接下发预填脚本（二进制流，不走 JSON 拦截器）。
+// 返回 { blob, filename }，调用方自行触发浏览器下载。
+export const reissueMCPKeyTicket = async (id) => {
+  const res = await fetch('/reissue_mcp_key_ticket', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id })
+  })
+  const type = res.headers.get('Content-Type') || ''
+  if (!res.ok) {
+    let msg = '续期失败'
+    if (type.includes('application/json')) {
+      try {
+        msg = (await res.json()).message || msg
+      } catch (e) {}
+    }
+    throw new Error(msg)
+  }
+  const cd = res.headers.get('Content-Disposition') || ''
+  let filename = 'chrome-mcp'
+  const utf8 = cd.match(/filename\*=UTF-8''([^;]+)/)
+  if (utf8) {
+    try {
+      filename = decodeURIComponent(utf8[1])
+    } catch (e) {}
+  } else {
+    const plain = cd.match(/filename="([^"]+)"/)
+    if (plain) filename = plain[1]
+  }
+  return { blob: await res.blob(), filename }
+}

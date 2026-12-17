@@ -128,11 +128,12 @@ body {
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 1023px) {
   .el-overlay {
     .el-dialog,
     .el-message-box {
       width: calc(100vw - 24px) !important;
+      max-width: 100vw !important;
       margin-top: 12px;
       margin-bottom: 12px;
     }

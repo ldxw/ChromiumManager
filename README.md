@@ -39,6 +39,18 @@
 
 ![浏览器实例](docs/images/image2.png)
 
+### 三端自适应
+
+管理界面按视口宽度自动切换，同一套代码无需选择入口：
+
+| 视口 | 布局 |
+|------|------|
+| PC（≥1024px） | 左侧分组常驻 + 右侧配置表格，弹窗为浮层 |
+| 平板（768–1023px） | 底部四个页签 + 配置卡片列表，弹窗全宽可滚动 |
+| 手机（<768px） | 同平板：配置 / 分组 / 代理 / 我的 四个页签 |
+
+切换阈值是 1024px：窄屏（平板、手机）统一用移动端骨架，宽屏用桌面双栏。窄屏下主密钥与 MCP Key 从标题栏移到「我的」页签，分组从左侧栏移到「分组」页签，配置由表格改为卡片（点卡片上的按钮启动/激活/关闭/编辑/删除、导入导出 Cookie、定位）。所有表单、接口和 SSE 状态推送与桌面端共用，功能一致。
+
 ---
 
 ## 🏗️ 技术架构
@@ -74,13 +86,10 @@ services:
       # Web 界面 Basic Auth：PASSWORD 留空即不校验；非空时用户名取 CUSTOM_USER（默认 abc）
       - CUSTOM_USER=
       - PASSWORD=
-      # MCP 相关，按需开启，详见「🤖 MCP 支持」
+      # MCP：key 在后台「Key 管理」页添加，加密主密钥在「主密钥」页一键生成，
+      # 落盘 ./config/data/mcp-enc.key 及 .bak 备份随卷持久化，启动自动读取；主文件
+      # 误删会自动从备份恢复，无需配置环境变量。
       - MCP_ENABLE_DESTRUCTIVE=0
-      # - MCP_TOKEN=换成你自己的随机串
-      # - MCP_KEYS={"key1":"窗口1","key2":"项目A/窗口1"}
-      # - MCP_KEYS_FILE=/config/mcp-keys.json
-      # - MCP_GROUP_NAME=mcp
-      # - MCP_AUTOLAUNCH=1
       # - MCP_HTTP_ADDR=0.0.0.0:10102
       # Chromium 沙箱，auto 为默认行为；改成 1 还需配合 seccomp 放开
       # - CHROME_SANDBOX=auto
@@ -123,14 +132,6 @@ docker run -d \
   -e CUSTOM_USER= \
   -e PASSWORD= \
   -e MCP_ENABLE_DESTRUCTIVE=0 \
-  -e MCP_TOKEN= \
-  -e MCP_KEYS= \
-  -e MCP_KEYS_FILE= \
-  -e MCP_GROUP_NAME=mcp \
-  -e MCP_AUTOLAUNCH=0 \
-  -e MCP_KEY_SLUGS= \
-  -e MCP_SHIM_CDP_URL= \
-  -e MCP_HTTP_ADDR=0.0.0.0:10102 \
   -p 3001:3001 \
   -p 10102:10102 \
   -v ./config:/config \
@@ -138,14 +139,14 @@ docker run -d \
   ghcr.io/ldxw/chromium-manager:156.0.8078.79-1-mcp-keys
 ```
 
-上面 `MCP_TOKEN` / `MCP_KEYS` / `MCP_KEYS_FILE` 留空即不启用鉴权与 key 绑定，
-`MCP_GROUP_NAME`、`MCP_AUTOLAUNCH` 与 `MCP_HTTP_ADDR` 取的就是镜像默认值。要开启时把对应值填进去，
-例如 `-e MCP_KEYS='{"key1":"窗口1","key2":"项目A/窗口1","key3":"项目B/窗口1"}'`，
-value 支持 `配置名` 与 `分组名/配置名` 两种写法，详见「多 key 绑定」。想让这些配置在容器
-启动时自动跑起来，再加 `-e MCP_AUTOLAUNCH=1`。
+首次打开 Web 界面，在「主密钥」页一键生成加密主密钥：落盘到 `-v ./config:/config`
+挂载卷里的 `config/data/mcp-enc.key` 及同名 `.bak` 备份（权限 0600），之后启动自动读取，
+无需任何环境变量。主文件误删时会自动从 `.bak` 恢复；只有主文件和备份都丢失时，才需在
+「主密钥」页强制重建（所有加密 key 会作废、需重新添加）。key 本身在后台「Key 管理」页增删。
 
-`MCP_KEY_SLUGS` / `MCP_SHIM_CDP_URL` 只在多 key 下按 key 分发伪装脚本时才需要，
-见「多 key 与浏览器路径脚本」。
+`MCP_HTTP_ADDR`、`MCP_ENABLE_DESTRUCTIVE` 取镜像默认值即可。旧版通过环境变量配置
+key 与加密主密钥的方式（`MCP_TOKEN` / `MCP_KEYS` / `MCP_KEY_ENC_KEY` 等）仍受支持，
+常规部署不必定义，详见「🤖 MCP 支持」。
 
 镜像不带 `latest`，标签形式为 `<Chromium 版本号>-<变体>`，上例中的 `156.0.8078.79-1`
 即二进制来源的 Release 版本。
@@ -184,14 +185,14 @@ compose 文件时，换成目标宿主机 `id -u` / `id -g` 的实际数字。
 | `CUSTOM_USER` | `abc` | Web 界面 Basic Auth 用户名，仅 `PASSWORD` 非空时生效 |
 | `PASSWORD` | 空 | Web 界面 Basic Auth 密码，**留空则不启用登录校验** |
 | `TITLE` | `ChromiumManager` | 浏览器内界面的应用名（web app manifest 的 `name` / `short_name`） |
-| `DATA_DIR` | `/config/data` | 数据目录：`data.db`、`profiles/`、`screenshots/` 都在下面。直接跑二进制时默认是当前目录的 `data` |
+| `DATA_DIR` | `/config/data` | 数据目录：`data.db`、`profiles/`、`screenshots/` 和加密主密钥 `mcp-enc.key` 及其 `.bak` 备份都在下面。直接跑二进制时默认是当前目录的 `data` |
 | `NO_DECOR` | `1` | `1` 去掉窗口边框与标题栏，界面铺满整个桌面，看起来像一个独立应用。判据是变量**是否定义**，传空值同样生效；改成不设值即可恢复带标题栏的窗口模式 |
 | `SELKIES_MANUAL_WIDTH` | `1920` | 远程桌面的固定宽度，和 `SELKIES_MANUAL_HEIGHT` 一起锁定流分辨率 |
 | `SELKIES_MANUAL_HEIGHT` | `1080` | 远程桌面的固定高度。两个值必须一起改，只设一个时服务端会用 `1024` / `768` 补另一个 |
 
 `PUID` / `PGID` / `TZ` / `LC_ALL` / `CUSTOM_USER` / `PASSWORD` / `TITLE` / `NO_DECOR` 由继承的
-linuxserver 基础镜像处理。MCP 相关变量（`MCP_TOKEN`、`MCP_KEYS` 等）见
-「🤖 MCP 支持 → MCP 环境变量」。
+linuxserver 基础镜像处理。MCP 相关变量见「🤖 MCP 支持 → MCP 环境变量」；加密主密钥
+现由 Web 界面「主密钥」页一键生成，不再需要启动时提供。
 
 #### 手机端卡在 Waiting for stream...
 
@@ -405,6 +406,18 @@ curl -fsS -H 'Authorization: Bearer key1' \
 curl -fsS 'http://<宿主机>:10102/chrome-mcp-1?token=key1' -o chrome-mcp-1 && chmod +x chrome-mcp-1
 ```
 
+**脚本里写的是短期票据，不是长期 key。** 下载时 manager 用你带来的长期 key 换取一张
+票据，把票据写进脚本的 `CDP_TOKEN` 默认值；长期 key 只用于这一次下载鉴权，不落盘、
+不出现在脚本里。票据在有效期内可反复使用（支持重连），脚本被拷走也只在票据有效期内
+可用。票据到期或 manager 重启后（票据存在内存里）脚本会鉴权失败，拿长期 key 重新下载
+一张即可。有效期由 `MCP_SHIM_TICKET_TTL` 控制，默认 24 小时。
+
+**在后台 Key 管理页续期。** 管理界面「Key 管理」弹窗里，每条 DB 来源的 key 都有一列
+「续期」按钮。点一下后端就用库里该 key 重新签一张票据、下发一份新的预填脚本（文件名
+沿用该 key 的下载后缀），浏览器直接下载；长期 key 全程只在内存里解密一次用来签票据，
+不会回给前端、也不写进脚本。环境变量来源的 key 在库里没有密文，按钮会提示到启动参数里
+更新。票据到期或 manager 重启后，让使用方重新点「续期」拿新脚本即可，不用再手工填长期 key。
+
 | 请求 | 结果 |
 | --- | --- |
 | `/chrome-mcp`，不带凭据 | 通用脚本，文件名 `chrome-mcp`，内容与镜像里的一模一样 |
@@ -416,8 +429,8 @@ curl -fsS 'http://<宿主机>:10102/chrome-mcp-1?token=key1' -o chrome-mcp-1 && 
 | 单 `MCP_TOKEN` 模式下带任何 slug | 404，该模式没有按 key 区分的文件 |
 
 预填只写入 `CDP_TOKEN` 与 `CDP_HTTP` 两个默认值，`CDP_PROFILE` 仍留空——多 key 时它本来
-就该留空，`/cdp` 会落到该 key 绑定的配置。环境变量优先级高于脚本里的默认值，所以模块
-自己设了 `MCP_CDP_HTTP` / `MCP_CDP_TOKEN` 时仍以模块为准。
+就该留空，`/cdp` 会落到该 key 绑定的配置。`CDP_TOKEN` 里是短期票据而非长期 key。环境变量
+优先级高于脚本里的默认值，所以模块自己设了 `MCP_CDP_HTTP` / `MCP_CDP_TOKEN` 时仍以模块为准。
 
 `CDP_HTTP` 的取值顺序：`MCP_SHIM_CDP_URL`（显式指定，原样使用）→ `MCP_HTTP_ADDR` 里的
 端口拼到本次请求的 Host 上 → `http://<请求 Host>`。一律给明文 `http://`，因为 puppeteer
@@ -439,7 +452,7 @@ Android 上另有一个坑：`/sdcard`（`/storage/emulated/0`）是 FUSE 挂载
 | --- | --- | --- |
 | `MCP_CDP_HTTP` | `http://127.0.0.1:10102` | manager 的地址。脚本据此查 `/cdp`。手机/局域网填 `http://<宿主机>:10102` |
 | `MCP_CDP_PROFILE` | 空 | 配置 `_id`。留空时取唯一运行中的实例；同时开着多个会报错并列出候选 `_id`。容器设了 `MCP_KEYS` 时留空即可，会自动落到这个 key 绑定的配置 |
-| `MCP_CDP_TOKEN` | 空 | manager 的凭据：设了 `MCP_KEYS` 就填分配给你的那个 key，否则填 `MCP_TOKEN`。必填，脚本会把它放进 URL 的 `?token=` |
+| `MCP_CDP_TOKEN` | 空 | manager 的凭据：可以是长期 key（设了 `MCP_KEYS` 填分配给你的 key，否则填 `MCP_TOKEN`），也可以是下载时预填的短期票据。脚本会把它放进 URL 的 `?token=` |
 | `MCP_CDP_WS` | 空 | 直接给出 ws 地址时跳过 HTTP 查询，故障排查用 |
 | `MCP_CDP_TIMEOUT` | `20` | 等待端点就绪的秒数。puppeteer 自己 30s 就放弃，别超过它 |
 | `MCP_CDP_VERSION` | `156.0.8078.79` | `--version` 的返回值 |
@@ -480,12 +493,19 @@ MCP_CDP_TOKEN=<分配给你的 key，如 key1>
 - 不要把凭据留给默认空值后又把端口开到公网；token 会出现在 URL 里，
   可能被日志、历史记录记下，属可控但需知晓的风险。
 
-**模块不支持设置环境变量时**，直接改下载到的文件里的默认值（单 key 写成你的
-`MCP_TOKEN`，多 key 写成分配给你的那个 key）：
+**模块不支持设置环境变量时**，直接改下载到的文件里的默认值。预填版里的 `CDP_TOKEN`
+已经是短期票据，通常只需改地址：
 
 ```bash
 sed -i 's|http://127.0.0.1:10102|http://192.168.1.10:10102|' chrome-mcp
-sed -i 's|CDP_TOKEN="${MCP_CDP_TOKEN:-}"|CDP_TOKEN="你的 MCP_TOKEN"|' chrome-mcp
+```
+
+票据过期或 manager 重启后，可以手填长期 key 顶替（单 key 填 `MCP_TOKEN`，多 key 填
+分配给你的 key），只是长期 key 会明文落在这个文件里，能不用就不用——更推荐拿长期 key
+重新下载一张新票据：
+
+```bash
+sed -i 's|CDP_TOKEN="${MCP_CDP_TOKEN:-}"|CDP_TOKEN="你的 MCP_TOKEN 或 key"|' chrome-mcp
 ```
 
 #### PUID / PGID 只能设一次
@@ -636,6 +656,15 @@ SOCKS5 中继随实例启动、随实例退出关闭，端口是随机分配的�
 程序内置 MCP 服务器，可被任意 MCP 客户端（Claude Desktop、Claude Code、Cursor 等）驱动，
 直接管理配置、启动浏览器并在页面里导航、点击、填表、截图。
 
+**鉴权与 key 的推荐做法：** 首次打开 Web 界面，在「主密钥」页一键生成加密主密钥
+（落盘到 `DATA_DIR/mcp-enc.key` 及 `.bak` 备份，启动自动读取，无需环境变量），再在「Key 管理」
+页增删 key、给每个 key 绑定一个配置、下载预填脚本或续期。key 以 AES-GCM 加密入库，列表只显示
+脱敏前缀，明文只在写入和签票据的瞬间存在于内存。主文件误删会自动从 `.bak` 恢复；只有主文件和
+备份都丢失，才需在「主密钥」页强制重建：重建会清掉所有已加密的 key 并生成新主密钥，旧 key
+需逐一重新添加（无法恢复）。下文出现的 `MCP_TOKEN` /
+`MCP_KEYS` / `MCP_GROUP_NAME` / `MCP_AUTOLAUNCH` / `MCP_KEY_SLUGS` / `MCP_KEY_ENC_KEY`
+是通过环境变量配置 key 与加密主密钥的旧方式，仍然兼容，但常规部署不需要设置。
+
 ### 传输方式
 
 | 方式 | 入口 | 说明 |
@@ -664,9 +693,10 @@ curl -k -X POST https://<宿主机>:3001/mcp -H 'Content-Type: application/json'
 都会卡在某一层，因此 `/mcp` 只认 Bearer；Web 界面仍走由 `PASSWORD` 启用的 Basic Auth
 （用户名 `CUSTOM_USER`），两者互不影响。
 
-因为端点现在可以从容器外触达，**强烈建议设置 `MCP_TOKEN` 或 `MCP_KEYS`**；两个都不设时任何
-能连到该端口的人都能调用全部已启用的工具。要把端点交给外部使用方，用 `MCP_KEYS` 给每人分配
-一个 key 和一个配置，见「多 key 绑定」。
+因为端点现在可以从容器外触达，**强烈建议开启鉴权**；不设任何凭据时，任何能连到该端口的人
+都能调用全部已启用的工具。推荐在 Web 界面「Key 管理」页给每个使用方分配一个 key 和一个配置
+（见上文「鉴权与 key 的推荐做法」）；旧方式是设 `MCP_TOKEN` 或 `MCP_KEYS` 环境变量，仍然兼容，
+见「多 key 绑定」。
 
 ### 外部直连端口
 
@@ -748,6 +778,8 @@ Streamable HTTP（先正常运行程序）：
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
+| `MCP_KEY_ENC_KEY` | 空 | 加密主密钥（旧方式，新部署无需设置）：取 `openssl rand -base64 32` 的输出作 AES-256 密钥。设置后优先于后台生成的密钥文件，且后台「主密钥」页会禁用初始化。推荐改用后台一键生成 |
+| `MCP_KEY_ENC_KEY_FILE` | 空 | 加密主密钥的另一种旧形式，指向一个密钥文件（文件内容任意、做 SHA-256 派生），与 `MCP_KEY_ENC_KEY` 同时设置时后者优先。设置后同样会禁用后台初始化。新部署用后台生成的默认文件即可 |
 | `MCP_ENABLE_DESTRUCTIVE` | `0` | 设为 `1` 才注册删除类工具（`delete_profile` / `delete_proxy` / `delete_group` / `stop_all_profiles`） |
 | `MCP_TOKEN` | 空 | 仅 HTTP 传输生效；设置后要求 `Authorization: Bearer <token>`，未设置不校验。反代与外部端口都在容器外可触达，建议始终设置 |
 | `MCP_KEYS` | 空 | 多 key 绑定，JSON 对象，value 写 `配置名` 或 `分组名/配置名`，见「多 key 绑定」。设置后优先于 `MCP_TOKEN` |
@@ -756,6 +788,7 @@ Streamable HTTP（先正常运行程序）：
 | `MCP_AUTOLAUNCH` | `0` | 设为 `1` 时容器启动后自动 launch `MCP_KEYS` 建出来的每个配置。默认关闭，客户端仍按需调 `launch_profile` |
 | `MCP_KEY_SLUGS` | 空 | `/chrome-mcp-<slug>` 的文件名后缀，JSON 对象，形如 `{"key1":"1","key2":"2"}`。只影响下载文件名，不参与鉴权；未配置的 token 用 token 本身。需与 `MCP_KEYS` 一起用 |
 | `MCP_SHIM_CDP_URL` | 空 | 预填版脚本里写死的 `CDP_HTTP`（manager 地址）。不设时按请求 Host 加 `MCP_HTTP_ADDR` 的端口推断；必须给明文 `http://` |
+| `MCP_SHIM_TICKET_TTL` | `24h` | 预填进下载脚本的短期票据有效期，Go duration 写法（如 `12h` / `30m` / `1h30m`）。票据存在内存里，manager 重启即失效；到期或重启后需用长期 key 重新下载。解析失败或 ≤0 时回退 `24h` |
 | `MCP_HTTP_ADDR` | `0.0.0.0:10102` | 外部直连监听地址；设为 `127.0.0.1:10102` 仅本机可用，设为 `off` 关闭。空值按默认处理，`0` / `false` 与 `off` 等价 |
 | `MCP_SHIM_PATH` | `/usr/local/bin/chrome-mcp` | `/chrome-mcp` 要下发的脚本在本机的位置。镜像里已放在默认路径，只在自建镜像改了位置时才需要设 |
 | `CHROME_SANDBOX` | `auto` | 控制 Chromium 沙箱，见下方说明 |
@@ -898,15 +931,18 @@ environment:
   - MCP_KEY_SLUGS={"key1":"1","key2":"2"}
   # 可选：脚本里写死的 manager 地址。不设时按请求 Host + MCP_HTTP_ADDR 的端口推断
   - MCP_SHIM_CDP_URL=http://192.168.1.10:10102
+  # 可选：预填进脚本的短期票据有效期，默认 24h
+  - MCP_SHIM_TICKET_TTL=24h
 ```
 
-三个人各管一件事，互不替代：
+这几项各管一件事，互不替代：
 
 | 变量 | 决定什么 | 不设时 |
 | --- | --- | --- |
 | `MCP_KEYS` | 谁是合法凭据、各自操作哪个配置 | 退回单一 `MCP_TOKEN` 模式，不生成预填版 |
 | `MCP_KEY_SLUGS` | 下载文件名里的后缀（也就是 URL 里的 `<slug>`） | 用 token 本身当后缀 |
 | `MCP_SHIM_CDP_URL` | 预填进脚本的 `CDP_HTTP`（manager 地址） | 按请求 Host + `MCP_HTTP_ADDR` 端口推断 |
+| `MCP_SHIM_TICKET_TTL` | 预填进脚本的短期票据能用多久 | `24h`；票据存内存，manager 重启即失效 |
 
 **二、使用方（手机/自动化模块）**
 
@@ -963,6 +999,7 @@ Android 上还要放在可执行目录（Termux 的 `$PREFIX/bin` 等），`/sdc
 | `curl /chrome-mcp-1` 得 404 | 单 `MCP_TOKEN` 模式，没有按 key 区分的文件 | 只用 `/chrome-mcp` |
 | 下载后 `./chrome-mcp --version` 报 `Permission denied` | 没 `chmod +x` | `chmod +x chrome-mcp-1` |
 | 模块报 `Timed out ... waiting for the WS endpoint URL` | `CDP_HTTP` 是 `https`（拿到了 `wss://`） | 改用明文端口，或设 `MCP_SHIM_CDP_URL=http://...` |
+| 预填版用了几天后 `/cdp` 报鉴权失败（401） | 脚本里的短期票据到期（默认 24h）或 manager 重启（票据存内存） | 拿长期 key 重新下载一张；需要更长有效期设 `MCP_SHIM_TICKET_TTL`；也可在后台 Key 管理页点该 key 的「续期」直接拿新脚本 |
 
 **六、这几种“两处都填”的写法**
 
@@ -1011,11 +1048,13 @@ docker run -d --name chromium-manager \
 这条提示只是 `--no-sandbox` 的警告文案，可以用 `--test-type` 把它藏掉，但沙箱仍然是关着的，
 镜像不做这种遮盖。
 
-镜像里的默认值是 `MCP_ENABLE_DESTRUCTIVE=0`、`MCP_AUTOLAUNCH=0`、
-`MCP_TOKEN=` / `MCP_KEYS=` / `MCP_KEYS_FILE=` / `MCP_KEY_SLUGS=` / `MCP_SHIM_CDP_URL=`（空）、
-`MCP_GROUP_NAME=mcp`、`MCP_HTTP_ADDR=0.0.0.0:10102`、`CHROME_SANDBOX=auto`，
-`docker run -e` 或 compose 的 `environment` 会覆盖它们。这几个变量都在
-进程或浏览器启动时读取，MCP 相关的改了要重启容器才生效。
+镜像里显式设定的 MCP 默认值只有 `MCP_ENABLE_DESTRUCTIVE=0`，其余不再写进 Dockerfile：
+`MCP_HTTP_ADDR` 默认 `0.0.0.0:10102`、`MCP_GROUP_NAME` 默认 `mcp`、`CHROME_SANDBOX` 默认 `auto`
+由代码或基础镜像兜底，`MCP_TOKEN` / `MCP_KEYS` / `MCP_KEYS_FILE` / `MCP_KEY_SLUGS` /
+`MCP_SHIM_CDP_URL` / `MCP_KEY_ENC_KEY` 不设即为空。加密主密钥现在由 Web 界面「主密钥」页
+一键生成并落盘到 `DATA_DIR/mcp-enc.key`，不再需要在启动时提供任何相关变量。
+`docker run -e` 或 compose 的 `environment` 仍可覆盖以上取值。这几个变量都在进程或浏览器
+启动时读取，MCP 相关的改了要重启容器才生效。
 
 ### 工具列表
 

@@ -43,21 +43,13 @@ FROM ghcr.io/linuxserver/baseimage-selkies:ubuntunoble
 
 ENV TITLE=ChromiumManager
 ENV DATA_DIR=/config/data
-# 默认不注册删除类 MCP 工具；MCP_TOKEN 留空时 HTTP 传输不校验
+# MCP key 在后台「Key 管理」页添加，AES-GCM 加密入库（DATA_DIR 下的 data.db）。
+# 加密主密钥首次在后台「主密钥」页一键生成，落盘到 DATA_DIR/mcp-enc.key 随 /config
+# 卷持久化，之后启动自动读取，无需在此配置任何环境变量。旧版 MCP_KEY_ENC_KEY /
+# 密钥文件变量仍受支持（兼容已有部署，且优先于默认文件）。MCP_HTTP_ADDR 默认
+# 0.0.0.0:10102，设为 off 关闭；其余旧可选变量（MCP_TOKEN / MCP_KEYS 等）亦受支持。
+# 默认不注册删除类 MCP 工具；设为 1 才注册。
 ENV MCP_ENABLE_DESTRUCTIVE=0
-ENV MCP_TOKEN=
-# 多 key 绑定，形如 {"key1":"窗口1","key2":"项目A/窗口1"}；设置后每个 key 只能操作自己那个配置。
-# value 写「配置名」落到 MCP_GROUP_NAME，写「分组名/配置名」则落到该分组，两种写法可混用；
-# 配置名不能含 /。也可以用 MCP_KEYS_FILE 指向一个 JSON 文件（MCP_KEYS 优先）。
-ENV MCP_KEYS=
-ENV MCP_KEYS_FILE=
-# 省写分组时用的默认分组名；value 里带「分组名/」的条目不使用它
-ENV MCP_GROUP_NAME=mcp
-# 设为 1 时容器启动后自动 launch MCP_KEYS 建出来的每个配置，客户端不必先调
-# launch_profile。单个配置启动失败只记日志，不影响其他配置与容器本身。
-ENV MCP_AUTOLAUNCH=0
-# 外部 MCP 监听地址，容器外可直接连；设为 off 关闭
-ENV MCP_HTTP_ADDR=0.0.0.0:10102
 # Chromium 沙箱：auto 按容器 seccomp 状态判断，1 强制启用，0 强制关闭。
 # 真正启用还需要 --security-opt seccomp=unconfined，见 README。
 ENV CHROME_SANDBOX=auto

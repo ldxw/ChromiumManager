@@ -1,7 +1,10 @@
 <template>
   <el-config-provider :locale="locale">
-    <Left />
-    <Right />
+    <template v-if="!isTablet">
+      <Left />
+      <Right />
+    </template>
+    <MobileShell v-else />
     <MapPicker />
   </el-config-provider>
 </template>
@@ -11,9 +14,13 @@ import { provide, reactive, ref } from 'vue'
 import { ElConfigProvider } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 
+import { useBreakpoint } from './utils/useBreakpoint'
 import Left from './components/left/LeftIndex.vue'
 import Right from './components/right/RightIndex.vue'
+import MobileShell from './components/mobile/MobileShell.vue'
 import MapPicker from './components/MapPicker.vue'
+
+const { isTablet } = useBreakpoint()
 
 const locale = zhCn
 

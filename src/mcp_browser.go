@@ -346,6 +346,9 @@ func toolNavigate(ctx context.Context, args json.RawMessage) (any, error) {
 		wait = 60000
 	}
 
+	if err := checkLease(profileID, leaseOwner(ctx)); err != nil {
+		return nil, err
+	}
 	sess, err := getCDPSession(profileID)
 	if err != nil {
 		return nil, err
@@ -457,6 +460,9 @@ func toolReadPage(ctx context.Context, args json.RawMessage) (any, error) {
 		a.MaxChars = 8000
 	}
 
+	if err := checkLease(profileID, leaseOwner(ctx)); err != nil {
+		return nil, err
+	}
 	sess, err := getCDPSession(profileID)
 	if err != nil {
 		return nil, err
@@ -465,10 +471,16 @@ func toolReadPage(ctx context.Context, args json.RawMessage) (any, error) {
 	if a.Selector != "" {
 		target = fmt.Sprintf("document.querySelector(%s)", jsString(a.Selector))
 	}
+	// 取文本前先在副本上清掉密码/隐藏输入框的 value，避免连带回显凭据；
+	// 用 cloneNode 操作副本，不污染真实 DOM。
 	expr := fmt.Sprintf(`(() => {
   const el = %s;
   if (!el) return JSON.stringify({found:false});
-  return JSON.stringify({found:true, text: (el.innerText || el.textContent || "").trim()});
+  const clone = el.cloneNode(true);
+  const sel = 'input[type=password],input[type=hidden]';
+  const scrub = clone.matches ? [clone, ...clone.querySelectorAll(sel)] : clone.querySelectorAll(sel);
+  scrub.forEach(i => { i.removeAttribute('value'); i.value = ''; });
+  return JSON.stringify({found:true, text: (clone.innerText || clone.textContent || "").trim()});
 })()`, target)
 
 	text, err := evalString(*sess, expr)
@@ -522,6 +534,9 @@ func toolClick(ctx context.Context, args json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkLease(profileID, leaseOwner(ctx)); err != nil {
+		return nil, err
+	}
 	sess, err := getCDPSession(profileID)
 	if err != nil {
 		return nil, err
@@ -560,6 +575,9 @@ func toolFill(ctx context.Context, args json.RawMessage) (any, error) {
 	}
 	profileID, err := resolveTarget(ctx, a.ID)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkLease(profileID, leaseOwner(ctx)); err != nil {
 		return nil, err
 	}
 	sess, err := getCDPSession(profileID)
@@ -614,6 +632,9 @@ func toolScreenshot(ctx context.Context, args json.RawMessage) (any, error) {
 		return nil, err
 	}
 	bound := bindingFrom(ctx) != nil
+	if err := checkLease(profileID, leaseOwner(ctx)); err != nil {
+		return nil, err
+	}
 	sess, err := getCDPSession(profileID)
 	if err != nil {
 		return nil, err
@@ -753,6 +774,9 @@ func toolEvalJS(ctx context.Context, args json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkLease(profileID, leaseOwner(ctx)); err != nil {
+		return nil, err
+	}
 	sess, err := getCDPSession(profileID)
 	if err != nil {
 		return nil, err
@@ -799,8 +823,54 @@ func toolEvalJS(ctx context.Context, args json.RawMessage) (any, error) {
 		return nil, fmt.Errorf("页面脚本抛错：%s", msg)
 	}
 
+	// 绑定 key 下，eval_js 的返回值常直接吐出整个对象；按键名过滤凭据字段，
+	// 避免一次 eval 就把 password/token 等敏感值带出去。
+	if bindingFrom(ctx) != nil && len(out.Result.Value) > 0 {
+		var parsed any
+		if json.Unmarshal(out.Result.Value, &parsed) == nil {
+			if scrubbed := scrubEvalSensitiveKeys(parsed); scrubbed != nil {
+				if b, err := json.Marshal(scrubbed); err == nil {
+					out.Result.Value = b
+				}
+			}
+		}
+	}
+
 	if len(out.Result.Value) == 0 {
 		return map[string]any{"type": out.Result.Type, "value": nil, "description": out.Result.Description}, nil
 	}
 	return map[string]any{"type": out.Result.Type, "value": out.Result.Value}, nil
+}
+
+// evalSensitiveKeyWords 是 eval_js 结果里需要脱敏的键名片段（不区分大小写）。
+var evalSensitiveKeyWords = []string{"password", "passwd", "token", "secret", "credential", "apikey", "api_key"}
+
+// scrubEvalSensitiveKeys 递归遍历 map/slice，把键名命中敏感词的字段值替换成 "***"。
+func scrubEvalSensitiveKeys(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			lower := strings.ToLower(k)
+			sensitive := false
+			for _, w := range evalSensitiveKeyWords {
+				if strings.Contains(lower, w) {
+					sensitive = true
+					break
+				}
+			}
+			if sensitive {
+				x[k] = "***"
+			} else {
+				x[k] = scrubEvalSensitiveKeys(val)
+			}
+		}
+		return x
+	case []any:
+		for i, val := range x {
+			x[i] = scrubEvalSensitiveKeys(val)
+		}
+		return x
+	default:
+		return v
+	}
 }

@@ -38,31 +38,13 @@ services:
       - PASSWORD=
 
       # ---------- MCP ----------
+      # key 在后台「Key 管理」页添加，AES-GCM 加密入库。加密主密钥首次在后台
+      # 「主密钥」页一键生成，落盘到 ./config/data/mcp-enc.key 随卷持久化，之后
+      # 启动自动读取，无需在此配置任何环境变量。请备份该密钥文件。
       # 设为 1 才会注册删除类工具（delete_profile / delete_proxy / delete_group /
       # stop_all_profiles），默认关闭。
       - MCP_ENABLE_DESTRUCTIVE=0
-      # 反代与外部端口都能从容器外触达，建议始终设置随机串。
-      # - MCP_TOKEN=换成你自己的随机串
-      # 多 key 绑定：每个 key 只能操作自己那个配置，工具里的 id 可省略。
-      # value 写「配置名」则落到下面的默认分组，写「分组名/配置名」则落到该分组，
-      # 不同使用方可以用不同分组各自隔离。启动时自动按名字创建分组与配置。
-      # 设了 MCP_KEYS 后 MCP_TOKEN 不生效。
-      # - MCP_KEYS={"key1":"窗口1","key2":"项目A/窗口1","key3":"项目B/窗口1"}
-      # 与 MCP_KEYS 二选一，MCP_KEYS 优先；文件同样是上面的 JSON 对象。
-      # - MCP_KEYS_FILE=/config/mcp-keys.json
-      # 省写分组时用的默认分组名，默认 mcp；带「分组名/」的条目不使用它
-      # - MCP_GROUP_NAME=mcp
-      # 设为 1 时容器启动后自动 launch 上面 MCP_KEYS 建出来的每个配置，
-      # 客户端连上即可直接 navigate，不必先调 launch_profile。默认 0。
-      # - MCP_AUTOLAUNCH=1
-      # 按 key 下载伪装脚本时的文件名后缀：GET /chrome-mcp-1 得 chrome-mcp-1，
-      # 内容已预填该 key 的凭据，下载后 chmod +x 即用。只影响文件名，不参与鉴权；
-      # 没配的 token 直接用 token 本身。需与 MCP_KEYS 一起用。
-      # - MCP_KEY_SLUGS={"key1":"1","key2":"2"}
-      # 预填脚本里写死的 manager 地址，不设时按请求 Host + MCP_HTTP_ADDR 的端口推断。
-      # 必须是明文 http://（puppeteer 只认 ws://）。
-      # - MCP_SHIM_CDP_URL=http://192.168.1.10:10102
-      # 外部直连监听地址，设为 127.0.0.1:10102 仅本机，设为 off 关闭。
+      # 外部直连监听地址，设为 127.0.0.1:10102 仅本机，设为 off 关闭；默认 0.0.0.0:10102。
       # - MCP_HTTP_ADDR=0.0.0.0:10102
 
       # ---------- Chromium 沙箱 ----------

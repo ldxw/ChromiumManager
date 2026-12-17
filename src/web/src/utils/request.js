@@ -1,7 +1,8 @@
 import { ElMessage } from 'element-plus'
 
 const service = axios.create({
-  baseURL: 'http://127.0.0.1:10101',
+  // 相对路径：前端与 API 由同一进程 embed 提供，写死地址会在穿透/反代/跨机访问时指向用户本机
+  baseURL: '',
   timeout: 5000,
   headers: {
     'Content-Type': 'application/json'

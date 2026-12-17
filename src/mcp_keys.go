@@ -10,8 +10,10 @@ import (
 	"log"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // 多 key 绑定：每个 MCP key 对应一个配置，外部使用方只能操作自己那一个，
@@ -33,7 +35,7 @@ import (
 const (
 	defaultMCPGroupName = "mcp"
 
-	errBindingStale = "绑定的配置已不存在、被重命名或被挪到别的分组，请重启容器以按 MCP_KEYS 重新创建"
+	errBindingStale = "绑定的配置已不存在、被重命名或被挪到别的分组，请重启容器以按 MCP_KEYS 或加密存储重新创建"
 )
 
 type mcpBinding struct {
@@ -224,9 +226,117 @@ func boundToolPresentation(name string, t mcpTool) (map[string]any, string) {
 
 // ------------------------------------------------------------------ 启动阶段
 
-// initMCPKeys 解析 MCP_KEYS / MCP_KEYS_FILE，建立分组与配置，并填充内存映射。
-// 返回错误时调用方直接退出：宁可起不来，也不要带着半配置的绑定对外服务。
+// loadDBMCPBindings 从 mcp_keys 表读取加密 key，解密后建立分组/配置与内存绑定。
+// 返回 (true, nil) 表示 DB 中有可用 key，调用方据此跳过环境变量兜底；
+// 返回 (false, nil) 表示表里没有 key（或全部解密失败），应回退环境变量。
+func loadDBMCPBindings() (bool, error) {
+	rows, err := db.Query(`SELECT key_ciphertext, group_name, name, slug FROM mcp_keys ORDER BY id`)
+	if err != nil {
+		// 表不存在（老库未升级）时当作没有 DB key，回退环境变量。
+		return false, nil
+	}
+	type dbRow struct{ ct, group, name, slug string }
+	var items []dbRow
+	for rows.Next() {
+		var it dbRow
+		if err := rows.Scan(&it.ct, &it.group, &it.name, &it.slug); err != nil {
+			rows.Close()
+			return false, err
+		}
+		items = append(items, it)
+	}
+	rows.Close()
+	if len(items) == 0 {
+		return false, nil
+	}
+
+	groupIDs := map[string]int64{}
+	groupID := func(name string) (int64, error) {
+		if id, ok := groupIDs[name]; ok {
+			return id, nil
+		}
+		id, err := ensureMCPGroup(name)
+		if err != nil {
+			return 0, fmt.Errorf("准备分组「%s」失败：%w", name, err)
+		}
+		groupIDs[name] = id
+		return id, nil
+	}
+
+	bindings := make(map[string]*mcpBinding, len(items))
+	usedSlug := map[string]string{}
+	for _, it := range items {
+		token, derr := decryptMCPKey(it.ct)
+		if derr != nil {
+			log.Printf("[MCP] WARNING: 跳过一条 DB key（解密失败：%v）", derr)
+			continue
+		}
+		token = strings.TrimSpace(token)
+		if token == "" {
+			continue
+		}
+		if _, dup := bindings[token]; dup {
+			log.Printf("[MCP] WARNING: DB 中出现重复 key %s，跳过", maskMCPKey(token))
+			continue
+		}
+		name := strings.TrimSpace(it.name)
+		if name == "" {
+			log.Printf("[MCP] WARNING: DB key %s 未配置名称，跳过", maskMCPKey(token))
+			continue
+		}
+		group := strings.TrimSpace(it.group)
+		if group == "" {
+			group = defaultMCPGroupName
+		}
+		slug := strings.TrimSpace(it.slug)
+		if slug == "" {
+			slug = slugForToken(token, "")
+		}
+		if prev, dup := usedSlug[slug]; dup {
+			return false, fmt.Errorf("DB 中 %s 与 %s 的下载名后缀都是「%s」",
+				maskMCPKey(prev), maskMCPKey(token), slug)
+		}
+		usedSlug[slug] = token
+
+		b := &mcpBinding{token: token, groupName: group, name: name, slug: slug}
+		gid, err := groupID(group)
+		if err != nil {
+			return false, err
+		}
+		rawID, _, err := ensureMCPProfile(gid, name)
+		if err != nil {
+			return false, fmt.Errorf("准备配置「%s」失败：%w", b.String(), err)
+		}
+		b.profileID = encodeID(rawID)
+		bindings[token] = b
+		log.Printf("[MCP] DB key %s → 配置「%s」，下载名 chrome-mcp-%s",
+			maskMCPKey(token), b.String(), b.slug)
+	}
+
+	if len(bindings) == 0 {
+		log.Printf("[MCP] WARNING: DB 中有 %d 条 key 但全部无效或解密失败，回退环境变量", len(items))
+		return false, nil
+	}
+	mcpKeys.bindings = bindings
+	log.Printf("[MCP] 已从加密存储加载 %d 个 key 绑定，涉及 %d 个分组", len(bindings), len(groupIDs))
+	return true, nil
+}
+
+// initMCPKeys 优先从 mcp_keys 加密表加载；表里没有时解析 MCP_KEYS / MCP_KEYS_FILE，
+// 建立分组与配置，并填充内存映射。返回错误时调用方直接退出：宁可起不来，也不要
+// 带着半配置的绑定对外服务。
 func initMCPKeys() error {
+	// 每次重载都从空映射开始，避免删除 DB key 后残留旧绑定。
+	mcpKeys.bindings = map[string]*mcpBinding{}
+
+	fromDB, err := loadDBMCPBindings()
+	if err != nil {
+		return err
+	}
+	if fromDB {
+		return nil
+	}
+
 	groupName := strings.TrimSpace(os.Getenv("MCP_GROUP_NAME"))
 	if groupName == "" {
 		groupName = defaultMCPGroupName
@@ -238,7 +348,7 @@ func initMCPKeys() error {
 	}
 	if raw == nil {
 		if mcpToken() != "" {
-			log.Printf("[MCP] 未设置 MCP_KEYS，沿用单一 MCP_TOKEN 鉴权")
+			log.Printf("[MCP] 加密存储与 MCP_KEYS 都没有 key，沿用单一 MCP_TOKEN 鉴权")
 		}
 		if strings.TrimSpace(os.Getenv("MCP_KEY_SLUGS")) != "" {
 			log.Printf("[MCP] WARNING: 设置了 MCP_KEY_SLUGS 但没有 MCP_KEYS，" +
@@ -345,7 +455,7 @@ func startMCPAutolaunch() {
 		return
 	}
 	if !mcpKeys.enabled() {
-		log.Printf("[MCP] WARNING: 设置了 MCP_AUTOLAUNCH=1 但没有 MCP_KEYS，" +
+		log.Printf("[MCP] WARNING: 设置了 MCP_AUTOLAUNCH=1，但加密存储与 MCP_KEYS 都没有 key，" +
 			"没有可自动启动的配置（单 token 模式仍用 launch_profile）")
 		return
 	}
@@ -419,18 +529,19 @@ func readMCPKeySlugs() (map[string]string, error) {
 	return out, nil
 }
 
-// slugForToken 决定下载文件名后缀：优先用 MCP_KEY_SLUGS 给的值，没给就用 token。
-// 结果会拼进 URL 与 Content-Disposition，所以只保留字母、数字、下划线与连字符。
-func slugForToken(token, custom string) string {
+// slugForToken 决定下载文件名后缀。base 是留空时的取值来源（后台新增/编辑传配置名，
+// 环境变量与历史数据传 token）；custom 非空时优先用它。结果会拼进 URL 路径与
+// Content-Disposition，所以清洗成 URL 安全的字符：字母、数字、下划线、连字符、
+// 点，以及 Unicode 字母/汉字（中文配置名可直接当文件名），其余换成连字符。
+func slugForToken(base, custom string) string {
 	raw := strings.TrimSpace(custom)
 	if raw == "" {
-		raw = token
+		raw = strings.TrimSpace(base)
 	}
 	var b strings.Builder
 	for _, r := range raw {
 		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
-			r == '_', r == '-', r == '.':
+		case unicode.IsLetter(r), unicode.IsDigit(r), r == '_', r == '-', r == '.':
 			b.WriteRune(r)
 		default:
 			b.WriteByte('-')
@@ -441,6 +552,22 @@ func slugForToken(token, custom string) string {
 		return "default"
 	}
 	return s
+}
+
+// uniqueDBSlug 在 slug 被其它 DB key 占用时追加 -2、-3…，避免多个 key 复用同一
+// 配置名时下载文件名互相覆盖。excludeID 为 0 表示新增。
+func uniqueDBSlug(slug string, excludeID int64) string {
+	candidate := slug
+	for n := 2; ; n++ {
+		var dup int
+		if err := db.QueryRow("SELECT COUNT(*) FROM mcp_keys WHERE slug=? AND id<>?", candidate, excludeID).Scan(&dup); err != nil {
+			return slug // 查库失败时保持原值，交由上层查重报错。
+		}
+		if dup == 0 {
+			return candidate
+		}
+		candidate = slug + "-" + strconv.Itoa(n)
+	}
 }
 
 // parseMCPKeys 解析 {"key":"配置名"} 与 {"key":"分组名/配置名"} 两种写法。

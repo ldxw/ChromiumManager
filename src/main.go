@@ -263,6 +263,17 @@ func startServer() {
 	mux.HandleFunc("POST /update_proxy", updateProxy)
 	mux.HandleFunc("POST /delete_proxy", deleteProxy)
 
+	// MCP key routes（AES-GCM 加密存储，列表/详情只回脱敏信息）
+	mux.HandleFunc("GET /get_mcp_keys", getMCPKeys)
+	mux.HandleFunc("POST /add_mcp_key", addMCPKey)
+	mux.HandleFunc("POST /update_mcp_key", updateMCPKey)
+	mux.HandleFunc("POST /delete_mcp_key", deleteMCPKey)
+	mux.HandleFunc("POST /reissue_mcp_key_ticket", reissueMCPKeyTicket)
+	// 加密主密钥后台托管：状态查询 + 一键初始化 + 密钥丢失时强制重建（落盘到 DATA_DIR，启动自动读取）
+	mux.HandleFunc("GET /get_mcp_enckey_status", getMCPEncKeyStatus)
+	mux.HandleFunc("POST /init_mcp_enckey", initMCPEncKey)
+	mux.HandleFunc("POST /rebuild_mcp_enckey", rebuildMCPEncKey)
+
 	// SSE
 	mux.HandleFunc("GET /events", eventsHandler)
 

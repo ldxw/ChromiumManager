@@ -66,6 +66,17 @@ func initDB() {
 			created_at INTEGER,
 			updated_at INTEGER
 		);
+		CREATE TABLE IF NOT EXISTS mcp_keys (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			key_fp TEXT UNIQUE NOT NULL,
+			key_ciphertext TEXT NOT NULL,
+			profile_id TEXT NOT NULL DEFAULT '',
+			group_name TEXT NOT NULL DEFAULT '',
+			name TEXT NOT NULL DEFAULT '',
+			slug TEXT NOT NULL DEFAULT '',
+			created_at INTEGER,
+			updated_at INTEGER
+		);
 		CREATE INDEX IF NOT EXISTS idx_profiles_group_id ON profiles(group_id);
 		CREATE INDEX IF NOT EXISTS idx_profiles_proxy ON profiles(proxy);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_group_name ON profiles(group_id, name);

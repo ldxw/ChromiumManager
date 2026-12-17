@@ -2,12 +2,32 @@ package main
 
 import (
 	"crypto/subtle"
+	"log"
 	"net"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// 预填脚本里写死的票据有效期。默认 24h，可用 MCP_SHIM_TICKET_TTL 覆盖
+// （Go duration 写法，如 12h / 30m / 1h30m）。到期或 manager 重启后脚本失效，
+// 需要用长期 key 重新下载一张。解析失败时退回默认值并记日志。
+const defaultShimTicketTTL = 24 * time.Hour
+
+func shimTicketTTL() time.Duration {
+	v := strings.TrimSpace(os.Getenv("MCP_SHIM_TICKET_TTL"))
+	if v == "" {
+		return defaultShimTicketTTL
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		log.Printf("[MCP] WARNING: MCP_SHIM_TICKET_TTL=%q 不是有效时长，回退到 %s", v, defaultShimTicketTTL)
+		return defaultShimTicketTTL
+	}
+	return d
+}
 
 // /chrome-mcp 的下发目标：要么是通用脚本（nil），要么是某个 key 的预填版。
 //
@@ -16,9 +36,16 @@ import (
 // 浏览器里点链接下载时加不了请求头）。
 
 type shimPrefill struct {
-	token    string // 写进 CDP_TOKEN 默认值的凭据
+	token    string // 写进 CDP_TOKEN 默认值的凭据（短期票据，不是长期 key）
 	httpBase string // 写进 CDP_HTTP 默认值的 manager 地址
 	slug     string // 文件名后缀，空表示用通用文件名
+}
+
+// shimTicket 把长期 key 换成一张下载专用票据，之后才交给 buildShimScript
+// 写进脚本。这样脚本文件里不再有长期 key，泄露/被拷走也只在票据 TTL 内可用。
+// profileID 用绑定配置（多 key 时 b.profileID；单 token 模式留空）。
+func shimTicket(longToken, profileID string) string {
+	return mintTicketWithTTL(longToken, profileID, shimTicketTTL())
 }
 
 // shimSlugFromPath 从 /chrome-mcp-<slug> 取后缀；/chrome-mcp 返回空串。
@@ -66,7 +93,7 @@ func shimTarget(r *http.Request, slug string) (*shimPrefill, int, string) {
 		if !constantTimeEqualStrings(cred, token) {
 			return nil, http.StatusUnauthorized, "token 不匹配"
 		}
-		return &shimPrefill{token: token, httpBase: shimHTTPBase(r), slug: ""}, 0, ""
+		return &shimPrefill{token: shimTicket(token, ""), httpBase: shimHTTPBase(r), slug: ""}, 0, ""
 	}
 
 	// 多 key 模式：任何预填都必须先证明自己是这个 key。
@@ -85,7 +112,7 @@ func shimTarget(r *http.Request, slug string) (*shimPrefill, int, string) {
 		return nil, http.StatusForbidden, "该凭据只能下载自己的文件（chrome-mcp-" + b.slug + "）"
 	}
 
-	return &shimPrefill{token: b.token, httpBase: shimHTTPBase(r), slug: b.slug}, 0, ""
+	return &shimPrefill{token: shimTicket(b.token, b.profileID), httpBase: shimHTTPBase(r), slug: b.slug}, 0, ""
 }
 
 // shimHTTPBase 推出写进脚本的 manager 地址。

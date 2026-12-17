@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -34,11 +35,7 @@ func serveChromeMCPShim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	path := strings.TrimSpace(os.Getenv("MCP_SHIM_PATH"))
-	if path == "" {
-		path = "/usr/local/bin/chrome-mcp"
-	}
-	data, err := os.ReadFile(path)
+	data, path, err := readShimSource()
 	if err != nil {
 		http.Error(w, "chrome-mcp 不在本机（"+path+"），可从镜像里 docker cp 取出", http.StatusNotFound)
 		return
@@ -55,11 +52,50 @@ func serveChromeMCPShim(w http.ResponseWriter, r *http.Request) {
 	}
 
 	body, filename := buildShimScript(data, target)
+	writeShimDownload(w, body, filename)
+}
 
+// readShimSource 读取伪装脚本源文件，返回内容、实际读取的路径与错误。
+// 两处下发入口（公开下载 / 后台续期）共用，路径都可用 MCP_SHIM_PATH 覆盖。
+func readShimSource() ([]byte, string, error) {
+	path := strings.TrimSpace(os.Getenv("MCP_SHIM_PATH"))
+	if path == "" {
+		path = "/usr/local/bin/chrome-mcp"
+	}
+	data, err := os.ReadFile(path)
+	return data, path, err
+}
+
+// writeShimDownload 把已构造好的脚本按下载响应写回。公开下载与后台续期共用，
+// 保证两处的 Content-Type / Content-Disposition / no-store 行为一致。
+func writeShimDownload(w http.ResponseWriter, body []byte, filename string) {
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Content-Disposition", contentDisposition(filename))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(body)
+}
+
+// contentDisposition 生成下载响应头。文件名含中文时按 RFC 5987 追加 filename*，
+// 同时保留纯 ASCII 的 filename 兜底（老浏览器与部分下载器只认后者）。
+func contentDisposition(filename string) string {
+	ascii := true
+	for _, r := range filename {
+		if r > 127 {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		return `attachment; filename="` + filename + `"`
+	}
+	fallback := filename
+	for i, r := range fallback {
+		if r > 127 {
+			fallback = fallback[:i] + "-key"
+			break
+		}
+	}
+	return `attachment; filename="` + fallback + `"; filename*=UTF-8''` + url.PathEscape(filename)
 }
 
 // buildShimScript 返回要下发的内容与文件名。target 为 nil 时原样返回。

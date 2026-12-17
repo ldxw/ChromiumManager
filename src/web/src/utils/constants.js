@@ -180,4 +180,5 @@ export const screens = [
   '3840x2160'
 ]
 
-export const BASE_URL = 'http://127.0.0.1:10101'
+// 相对路径：前端与 API/SSE 由同一进程 embed 提供，写死地址会在穿透/反代下指向用户本机
+export const BASE_URL = ''

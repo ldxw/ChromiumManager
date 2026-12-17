@@ -48,8 +48,13 @@ func cdpAuthorized(r *http.Request) bool {
 // cdpAuth 是 cdpAuthorized 的完整版，顺带返回命中的绑定（未启用 MCP_KEYS 时为 nil）。
 func cdpAuth(r *http.Request) (*mcpBinding, bool) {
 	// 先把 query 里的 token 搬进 Authorization，好让两套传输共用 mcpAuthorized。
+	// query token 可能是一次性票据（ws URL 里用的是短期票据），先解析回长期 key；
+	// 解析不到就当它是长期 key 原样用，这样票据与长期 key 都能过鉴权。
 	headerReq := r
 	got := strings.TrimSpace(r.URL.Query().Get("token"))
+	if resolved, _, ok := resolveTicket(got); ok {
+		got = resolved
+	}
 	if got != "" && !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		clone := r.Clone(r.Context())
 		clone.Header.Set("Authorization", "Bearer "+got)
@@ -273,11 +278,16 @@ func rewriteWSEntry(entry map[string]any, wsHost, profileID string, r *http.Requ
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "wss"
 	}
-	// 客户端的 CDP 连接无法带请求头，凭据只能放进 URL。这里把本次请求用过的
-	// token 原样带出去，客户端拿到后直接连即可，不必自己再拼。
+	// 客户端的 CDP 连接无法带请求头，凭据只能放进 URL。这里给本次请求用过的
+	// token 签一个短期票据带出去，避免长期 key 出现在地址栏 / 日志里。
 	u := scheme + "://" + strings.TrimSuffix(wsHost, "/") + "/cdp/" + profileID + path
 	if tok := cdpRequestToken(r); tok != "" {
-		u += "?token=" + tok
+		// 重连时客户端可能已带着票据来取 /json/version，先解析回长期 key，
+		// 避免票据套票据导致后续 resolveTicket 拿到的仍是不能鉴权的票据。
+		if resolved, _, ok := resolveTicket(tok); ok {
+			tok = resolved
+		}
+		u += "?token=" + mintTicket(tok, profileID)
 	}
 	entry["webSocketDebuggerUrl"] = u
 	return true
