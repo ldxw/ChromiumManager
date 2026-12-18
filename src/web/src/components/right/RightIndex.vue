@@ -7,7 +7,7 @@
         </el-icon>
         <span>配置列表</span>
         <el-button
-          v-if="!isMobile"
+          v-if="!isMobile && features.key"
           text
           bg
           size="small"
@@ -18,7 +18,7 @@
           Key 管理
         </el-button>
         <el-button
-          v-if="!isMobile"
+          v-if="!isMobile && features.key"
           text
           bg
           size="small"
@@ -84,8 +84,8 @@
     </div>
     <Content ref="contentRef" />
     <ProxyManagement v-model="proxyDialog" @change="fetchProxies" @select="onProxySelect" />
-    <KeyManagement v-model="keyDialog" />
-    <MasterKeySetup v-model="masterKeyDialog" />
+    <KeyManagement v-if="features.key" v-model="keyDialog" />
+    <MasterKeySetup v-if="features.key" v-model="masterKeyDialog" />
   </div>
 </template>
 
@@ -111,6 +111,7 @@ import MasterKeySetup from './MasterKeySetup.vue'
 
 const activeGroupId = inject('activeGroupId')
 const openGroupDrawer = inject('openGroupDrawer', () => {})
+const features = inject('features', reactive({ mcp: true, key: true }))
 const { isTablet, isMobile } = useBreakpoint()
 
 let contentRef = ref(null)

@@ -9,9 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -199,6 +197,11 @@ func deleteProfileByID(idStr string) error {
 		return err
 	}
 
+	// 顺手清掉该配置的标签页启动策略（AUTOINCREMENT 不复用 id，纯整洁）。
+	if err := clearProfileStartup(rawID); err != nil {
+		log.Printf("[Profile] failed to clear startup config for %s: %v", idStr, err)
+	}
+
 	// Clean up profile user data directory from disk
 	if fp.Seed != 0 {
 		userDataDir := filepath.Join(dataDir, "profiles", encodeID(int64(fp.Seed)))
@@ -301,6 +304,7 @@ func launchProfileByID(idStr string) error {
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--password-store=basic",
+		// 标签页启动策略（--restore-last-session / 指定页面）在本函数末尾按配置注入。
 		// CDP 控制会自动带上 --enable-automation，令 navigator.webdriver 为 true，
 		// 指纹检测站据此判定「自动化痕迹」。关掉 AutomationControlled 这个 blink
 		// feature 可把 navigator.webdriver 压回 false；与 --enable-automation 的
@@ -386,6 +390,21 @@ func launchProfileByID(idStr string) error {
 		launchArgs = append(launchArgs, safe...)
 	}
 
+	// 标签页启动策略：restore 加会话恢复开关；urls 把净化后的 URL 作为位置参数打开；
+	// newtab 什么都不加（浏览器默认开新标签页）。URL 已在存储层校验，不会被当成 flag。
+	startup := profileStartup(rawID)
+	switch startup.Mode {
+	case startupModeRestore:
+		launchArgs = append(launchArgs, "--restore-last-session")
+	case startupModeURLs:
+		if len(startup.URLs) > 0 {
+			launchArgs = append(launchArgs, startup.URLs...)
+		} else {
+			// 指定了 urls 档但没有合法 URL：开空白页，避免误恢复旧会话。
+			launchArgs = append(launchArgs, "about:blank")
+		}
+	}
+
 	cmd := exec.Command(chromePath, launchArgs...)
 	// --fingerprint-timezone 只改 Intl 报出的时区名，Date 的实际偏移仍走进程 TZ。
 	// 容器默认是 Asia/Shanghai，于是出现「时区名东京、时钟 UTC+8」的矛盾，
@@ -458,7 +477,7 @@ func stopProfile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, Response[any]{Code: 200, Message: "success"})
 }
 
-// stopProfileByID 停止一个配置实例：非 Windows 先发 SIGTERM，5 秒后仍在则 Kill。
+// stopProfileByID 停止一个配置实例，走 shutdownProfile 的优雅关闭状态机。
 func stopProfileByID(id string) error {
 	runningMu.Lock()
 	rp, ok := runningProfiles[id]
@@ -467,23 +486,6 @@ func stopProfileByID(id string) error {
 	if !ok {
 		return errNotRunning
 	}
-
-	if rp.cmd.Process != nil {
-		if runtime.GOOS == "windows" {
-			closeWindowsByPID(uint32(rp.cmd.Process.Pid))
-		} else {
-			rp.cmd.Process.Signal(syscall.SIGTERM)
-		}
-		go func() {
-			timer := time.NewTimer(5 * time.Second)
-			defer timer.Stop()
-			select {
-			case <-rp.done:
-			case <-timer.C:
-				rp.cmd.Process.Kill()
-			}
-		}()
-	}
-
+	go shutdownProfile(rp)
 	return nil
 }

@@ -47,6 +47,11 @@ func TestSplitSafeArgs(t *testing.T) {
 			wantSafe: []string{"--safe-flag"},
 			wantDrop: []string{"--gpu-launcher=/bin/x", "--utility-cmd-prefix=evil"},
 		},
+		{
+			name:     "会话恢复 flag 不拦截",
+			in:       "--restore-last-session --disable-gpu",
+			wantSafe: []string{"--restore-last-session", "--disable-gpu"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -58,5 +63,11 @@ func TestSplitSafeArgs(t *testing.T) {
 				t.Errorf("drop = %v, want %v", drop, tt.wantDrop)
 			}
 		})
+	}
+}
+
+func TestRestoreLastSessionNotDangerous(t *testing.T) {
+	if dangerousChromeArg("--restore-last-session") {
+		t.Fatal("--restore-last-session 不能被当作危险参数，否则用户无法在额外参数里显式声明会话恢复")
 	}
 }

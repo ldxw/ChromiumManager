@@ -14,6 +14,7 @@
 </template>
 
 <script setup>
+import { computed, inject, reactive } from 'vue'
 import { Setting, Folder, Connection, User } from '@element-plus/icons-vue'
 
 defineProps({
@@ -24,12 +25,18 @@ defineProps({
 })
 defineEmits(['update:active'])
 
-const tabs = [
+const features = inject('features', reactive({ mcp: true, key: true }))
+
+const allTabs = [
   { key: 'config', label: '配置', icon: Setting },
   { key: 'group', label: '分组', icon: Folder },
   { key: 'proxy', label: '代理', icon: Connection },
   { key: 'mine', label: '我的', icon: User }
 ]
+
+const tabs = computed(() =>
+  allTabs.filter((t) => t.key !== 'mine' || features.key)
+)
 </script>
 
 <style lang="scss" scoped>

@@ -1,5 +1,10 @@
 import request from '@/utils/request'
 
+// 功能开关：Windows 免安装版关闭 MCP/Key
+export const getFeatures = () => {
+  return request.get(`/get_features`)
+}
+
 // Group APIs
 export const getGroups = () => {
   return request.get(`/get_groups`)
@@ -60,6 +65,15 @@ export const exportCookies = (id) => {
 
 export const importCookies = (data) => {
   return request.post(`/import_cookies`, data)
+}
+
+// 每设备的标签页启动策略（新标签页 / 继续上次会话 / 打开指定页面）
+export const getProfileStartup = (id) => {
+  return request.get(`/get_profile_startup`, { params: { id } })
+}
+
+export const setProfileStartup = (data) => {
+  return request.post(`/set_profile_startup`, data)
 }
 
 // Proxy APIs

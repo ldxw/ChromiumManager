@@ -14,9 +14,13 @@ var (
 )
 
 // broadcastRunning sends the current list of running profile IDs to all SSE clients.
+// 同时把最新运行态写成快照，供下次启动恢复（覆盖所有退出路径，含强杀）。
 func broadcastRunning() {
-	data, _ := json.Marshal(getRunningIDs())
+	ids := getRunningIDs()
+	data, _ := json.Marshal(ids)
 	msg := string(data)
+
+	saveRunningSnapshot(ids)
 
 	sseMu.Lock()
 	for ch := range sseClients {

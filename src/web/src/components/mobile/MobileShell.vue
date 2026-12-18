@@ -19,7 +19,7 @@
       <div v-show="active === 'proxy'" class="mobile-page">
         <ProxyManagement inline />
       </div>
-      <div v-show="active === 'mine'" class="mobile-page mine-page">
+      <div v-show="active === 'mine' && features.key" class="mobile-page mine-page">
         <KeyManagement inline />
         <MasterKeySetup inline />
       </div>
@@ -29,7 +29,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, inject, reactive, ref, watch } from 'vue'
 import { Plus } from '@element-plus/icons-vue'
 
 import RightIndex from '../right/RightIndex.vue'
@@ -39,8 +39,14 @@ import KeyManagement from '../right/KeyManagement.vue'
 import MasterKeySetup from '../right/MasterKeySetup.vue'
 import MobileTabBar from './MobileTabBar.vue'
 
+const features = inject('features', reactive({ mcp: true, key: true }))
 const active = ref('config')
 const groupRef = ref(null)
+
+// Windows 版没有「我的」页签，若开关关闭时正停在该页，切回配置页。
+watch(features, (f) => {
+  if (!f.key && active.value === 'mine') active.value = 'config'
+}, { immediate: true })
 
 const currentTitle = computed(() => {
   switch (active.value) {

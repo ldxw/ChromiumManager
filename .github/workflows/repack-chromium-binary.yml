@@ -375,6 +375,12 @@ jobs:
               if [ "${FETCH_ALL_ASSETS:-false}" = "true" ]; then
                 printf -- '- 两上游该版本其余附件（AppImage、installer、zsync 等）已原样同步\n'
               fi
+              printf -- '\n## Windows 免安装版（绿色版）\n\n'
+              printf -- '- 下载 `ChromiumManager-%s-windows-x64-portable.zip`（x64）或 `ChromiumManager-%s-windows-arm64-portable.zip`（ARM64），解压运行 `ChromiumManager.exe` 即用\n' "${tag}" "${tag}"
+              printf -- '- 纯本机配置管理器，管理界面默认免密，不含 MCP/Key；指纹与浏览器管理完整保留\n'
+              printf -- '\n## 更新日志\n\n'
+              printf -- '- 内核二进制原样同步自上游；指纹由 manager 运行时注入\n'
+              printf -- '- 完整变更见仓库 commit 历史\n'
             } > "${notes_file}"
 
             if gh release view "${target}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then

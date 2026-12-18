@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 )
 
@@ -35,11 +36,27 @@ const (
 var (
 	adminUIPassword  string
 	localAccessToken string
+	adminAuthDisabled bool
 )
+
+// shouldDisableAdminAuth 决定应用层鉴权是否默认关闭。
+// Windows 免安装版本机单机运行，10101 只绑回环、没有 nginx 也没有公网穿透，管理界面
+// 与桌面内嵌浏览器在同一台机器上，多一道密码只会让打开本地网页还要先输一次，体验差
+// 且没有实际防护价值，因此 Windows 且未显式设密码时默认跳过。显式设了密码仍要鉴权，
+// 保留需要时加锁的能力。抽成纯函数便于在非 Windows 上测试 Windows 分支。
+func shouldDisableAdminAuth(goos, passwordEnv string) bool {
+	return goos == "windows" && passwordEnv == ""
+}
 
 func init() {
 	localAccessToken = os.Getenv(localTokenEnv)
-	adminUIPassword = os.Getenv("PASSWORD")
+	passwordEnv := os.Getenv("PASSWORD")
+	adminAuthDisabled = shouldDisableAdminAuth(runtime.GOOS, passwordEnv)
+	if adminAuthDisabled {
+		log.Printf("[AdminAuth] Windows 免安装版未设置 PASSWORD，管理界面默认免密（显式设置该变量可加锁）")
+		return
+	}
+	adminUIPassword = passwordEnv
 	if adminUIPassword != "" {
 		return
 	}
@@ -96,6 +113,11 @@ func exchangeLocalToken(w http.ResponseWriter, r *http.Request) {
 
 func adminAuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 本机单机部署（Windows 免安装版）默认免密，直接放行所有管理接口。
+		if adminAuthDisabled {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if isAdminPublicPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return

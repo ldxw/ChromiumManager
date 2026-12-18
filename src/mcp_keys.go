@@ -219,7 +219,7 @@ func loadDBMCPBindings() (bool, error) {
 	}
 	type dbRow struct {
 		ct, group, name, slug, cdpHTTP string
-		autoLaunch                    int
+		autoLaunch                     int
 	}
 	var items []dbRow
 	for rows.Next() {
@@ -355,10 +355,7 @@ func autolaunchBindings() {
 			// 同时拉起多个 Chromium 会一起抢 CPU 与磁盘，隔一秒让上一个先稳住。
 			time.Sleep(time.Second)
 		}
-		if isRunning(b.profileID) {
-			continue
-		}
-		if err := launchProfileByID(b.profileID); err != nil {
+		if err := ensureProfileRunning(b.profileID); err != nil {
 			log.Printf("[MCP] 开机自启配置「%s」失败：%v", b.String(), err)
 			continue
 		}

@@ -10,11 +10,11 @@ import (
 // 避免污染同包其它测试。CUSTOM_USER 交给 t.Setenv 自动恢复。
 func withAdminAuthState(t *testing.T, password, token, user string) {
 	t.Helper()
-	oldPass, oldToken := adminUIPassword, localAccessToken
+	oldPass, oldToken, oldDisabled := adminUIPassword, localAccessToken, adminAuthDisabled
 	t.Setenv("CUSTOM_USER", user)
-	adminUIPassword, localAccessToken = password, token
+	adminUIPassword, localAccessToken, adminAuthDisabled = password, token, false
 	t.Cleanup(func() {
-		adminUIPassword, localAccessToken = oldPass, oldToken
+		adminUIPassword, localAccessToken, adminAuthDisabled = oldPass, oldToken, oldDisabled
 	})
 }
 
@@ -166,6 +166,44 @@ func TestAdminAuthPublicPathsBypass(t *testing.T) {
 			adminAuthMiddleware(adminAuthProbe(&called)).ServeHTTP(rec, req)
 			if !called {
 				t.Fatalf("public path %q 应无条件放行, got %d", p, rec.Code)
+			}
+		})
+	}
+}
+
+func TestShouldDisableAdminAuth(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		goos     string
+		password string
+		want     bool
+	}{
+		{"Windows 未设密码免密", "windows", "", true},
+		{"Windows 显式设密码仍加锁", "windows", "webpass", false},
+		{"Linux 未设密码仍走随机密码", "linux", "", false},
+		{"Linux 设密码仍加锁", "linux", "webpass", false},
+		{"macOS 未设密码仍走随机密码", "darwin", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldDisableAdminAuth(tc.goos, tc.password); got != tc.want {
+				t.Fatalf("shouldDisableAdminAuth(%q, %q) = %v, want %v", tc.goos, tc.password, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAdminAuthDisabledPassesAll(t *testing.T) {
+	withAdminAuthState(t, "webpass", "localtoken123", "abc")
+	adminAuthDisabled = true
+
+	for _, p := range []string{"/get_profiles", "/", "/set_map_services"} {
+		t.Run(p, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, p, nil)
+			rec := httptest.NewRecorder()
+			called := false
+			adminAuthMiddleware(adminAuthProbe(&called)).ServeHTTP(rec, req)
+			if !called {
+				t.Fatalf("免密模式下路径 %q 应无条件放行, got %d", p, rec.Code)
 			}
 		})
 	}

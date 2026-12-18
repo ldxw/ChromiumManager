@@ -252,6 +252,10 @@ func main() {
 		<-quit
 	}
 
+	// 退出前先冻结运行快照：置位后 stopAllBrowsers 关窗口触发的运行态清空不会覆盖它，
+	// 下次启动即可恢复退出前开着的窗口。
+	appShuttingDown.Store(true)
+	saveRunningSnapshot(getRunningIDs())
 	stopAllBrowsers()
 	stopServer()
 }
@@ -315,26 +319,36 @@ func startServer() {
 	mux.HandleFunc("POST /update_proxy", updateProxy)
 	mux.HandleFunc("POST /delete_proxy", deleteProxy)
 
-	// MCP key routes（AES-GCM 加密存储，列表/详情只回脱敏信息）
-	mux.HandleFunc("GET /get_mcp_keys", getMCPKeys)
-	mux.HandleFunc("POST /add_mcp_key", addMCPKey)
-	mux.HandleFunc("POST /update_mcp_key", updateMCPKey)
-	mux.HandleFunc("POST /delete_mcp_key", deleteMCPKey)
-	mux.HandleFunc("POST /reissue_mcp_key_ticket", reissueMCPKeyTicket)
-	mux.HandleFunc("GET /get_mcp_key_download_url", getMCPKeyDownloadURL)
-	// 后台全局默认 MCP 连接地址：key 没单独配地址时用它
-	mux.HandleFunc("GET /get_mcp_default_cdp_http", getMCPDefaultCDPHTTP)
-	mux.HandleFunc("POST /set_mcp_default_cdp_http", setMCPDefaultCDPHTTP)
-	// 后台票据有效期：默认 24h，key 下载脚本里签的票据 TTL
-	mux.HandleFunc("GET /get_mcp_ticket_ttl", getMCPTicketTTL)
-	mux.HandleFunc("POST /set_mcp_ticket_ttl", setMCPTicketTTL)
-	// 加密主密钥后台托管：状态查询 + 一键初始化 + 密钥丢失时强制重建（落盘到 DATA_DIR，启动自动读取）
-	mux.HandleFunc("GET /get_mcp_enckey_status", getMCPEncKeyStatus)
-	mux.HandleFunc("POST /init_mcp_enckey", initMCPEncKey)
-	mux.HandleFunc("POST /rebuild_mcp_enckey", rebuildMCPEncKey)
+	// 前端能力开关：Windows 免安装版关闭 MCP/Key，据此隐藏相应入口。
+	mux.HandleFunc("GET /get_features", getFeatures)
+
+	// MCP key routes（AES-GCM 加密存储，列表/详情只回脱敏信息）。
+	// Windows 免安装版不注册这些路由，也不需要加密主密钥。
+	if mcpEnabled() {
+		mux.HandleFunc("GET /get_mcp_keys", getMCPKeys)
+		mux.HandleFunc("POST /add_mcp_key", addMCPKey)
+		mux.HandleFunc("POST /update_mcp_key", updateMCPKey)
+		mux.HandleFunc("POST /delete_mcp_key", deleteMCPKey)
+		mux.HandleFunc("POST /reissue_mcp_key_ticket", reissueMCPKeyTicket)
+		mux.HandleFunc("GET /get_mcp_key_download_url", getMCPKeyDownloadURL)
+		// 后台全局默认 MCP 连接地址：key 没单独配地址时用它
+		mux.HandleFunc("GET /get_mcp_default_cdp_http", getMCPDefaultCDPHTTP)
+		mux.HandleFunc("POST /set_mcp_default_cdp_http", setMCPDefaultCDPHTTP)
+		// 后台票据有效期：默认 24h，key 下载脚本里签的票据 TTL
+		mux.HandleFunc("GET /get_mcp_ticket_ttl", getMCPTicketTTL)
+		mux.HandleFunc("POST /set_mcp_ticket_ttl", setMCPTicketTTL)
+		// 加密主密钥后台托管：状态查询 + 一键初始化 + 密钥丢失时强制重建（落盘到 DATA_DIR，启动自动读取）
+		mux.HandleFunc("GET /get_mcp_enckey_status", getMCPEncKeyStatus)
+		mux.HandleFunc("POST /init_mcp_enckey", initMCPEncKey)
+		mux.HandleFunc("POST /rebuild_mcp_enckey", rebuildMCPEncKey)
+	}
 	// 地图服务（瓦片/地理编码）可配置化：支持自建端点或关闭地理编码，阻断位置与语言指纹第三方外发
 	mux.HandleFunc("GET /get_map_services", getMapServices)
 	mux.HandleFunc("POST /set_map_services", setMapServices)
+
+	// 每设备的标签页启动策略（新标签页 / 继续上次会话 / 打开指定页面）。与 MCP/Key 无关，始终注册。
+	mux.HandleFunc("GET /get_profile_startup", getProfileStartup)
+	mux.HandleFunc("POST /set_profile_startup", setProfileStartup)
 
 	// SSE
 	mux.HandleFunc("GET /events", eventsHandler)
@@ -342,21 +356,28 @@ func startServer() {
 	// MCP over Streamable HTTP。不限定方法，由 handler 自己回 405 + Allow，
 	// 这样 GET/DELETE 也能走到鉴权和 Allow 逻辑。
 	// 同一个实例也挂到外部监听端口，两处共用工具注册结果。
-	if err := initMCPKeys(); err != nil {
-		log.Fatalf("[MCP] 初始化 key 绑定失败：%v", err)
+	// Windows 免安装版整体关闭 MCP/Key：不初始化 key、不注册 /mcp 与 CDP 反代、
+	// 不签票据、不启 10102 外部端口，避免多开一个无鉴权监听端口。
+	var mcpSrv *mcpServer
+	if mcpEnabled() {
+		if err := initMCPKeys(); err != nil {
+			log.Fatalf("[MCP] 初始化 key 绑定失败：%v", err)
+		}
+		mcpSrv = newMCPServer()
+		mux.Handle("/mcp", mcpHTTPHandler(mcpSrv))
+
+		// 浏览器伪装脚本的下载入口（/chrome-mcp 与 /chrome-mcp-<slug>），供手机/Aurabot
+		// 侧的自动化模块取走当「浏览器路径」。带 slug 的那条没法用 ServeMux 模式表达，
+		// 由 shimHandler 在 mux 前面按前缀分流，见 src/shim.go。
+
+		// DevTools 反向代理：Chromium 只把调试端口绑在 127.0.0.1 上，
+		// --remote-debugging-address 在 156 上不生效（实测 headless/headful 都只监听
+		// loopback），容器外拿不到。这里把 /cdp/<配置 _id>/... 转发到该实例的随机端口。
+		// 同样挂到外部监听端口。
+		registerCDPProxy(mux)
+	} else {
+		log.Printf("[App] Windows 免安装版已关闭 MCP/Key 功能（指纹与浏览器管理不受影响）")
 	}
-	mcpSrv := newMCPServer()
-	mux.Handle("/mcp", mcpHTTPHandler(mcpSrv))
-
-	// 浏览器伪装脚本的下载入口（/chrome-mcp 与 /chrome-mcp-<slug>），供手机/Aurabot
-	// 侧的自动化模块取走当「浏览器路径」。带 slug 的那条没法用 ServeMux 模式表达，
-	// 由 shimHandler 在 mux 前面按前缀分流，见 src/shim.go。
-
-	// DevTools 反向代理：Chromium 只把调试端口绑在 127.0.0.1 上，
-	// --remote-debugging-address 在 156 上不生效（实测 headless/headful 都只监听
-	// loopback），容器外拿不到。这里把 /cdp/<配置 _id>/... 转发到该实例的随机端口。
-	// 同样挂到外部监听端口。
-	registerCDPProxy(mux)
 
 	// Static files
 	fsSub, _ := fs.Sub(webFS, "web/dist")
@@ -373,16 +394,23 @@ func startServer() {
 		}
 	}()
 
-	// 外部直连端口，供容器外的 AI 客户端使用。
-	startMCPExternalServer(mcpSrv)
+	if mcpEnabled() {
+		// 外部直连端口，供容器外的 AI 客户端使用。
+		startMCPExternalServer(mcpSrv)
+		// 放在监听之后：自动启动的 Chromium 需要 manager 已经能用。开关关闭时直接返回。
+		startMCPAutolaunch()
+	}
 
-	// 放在监听之后：自动启动的 Chromium 需要 manager 已经能用。开关关闭时直接返回。
-	startMCPAutolaunch()
+	// 会话恢复：重开退出前运行中的窗口。放在监听之后，且不受 MCP/Key 开关影响
+	// （Windows 免安装版同样要恢复窗口）。函数内部起 goroutine，不阻塞启动。
+	restoreRunningProfiles()
 }
 
 // stopServer shuts the HTTP server down once, giving in-flight requests 5s.
 func stopServer() {
 	shutdownOnce.Do(func() {
+		// 覆盖 Windows 托盘等不经主流程的退出路径：冻结快照不再被运行态变化覆盖。
+		appShuttingDown.Store(true)
 		if httpServer == nil {
 			return
 		}

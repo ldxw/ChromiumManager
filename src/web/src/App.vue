@@ -10,11 +10,12 @@
 </template>
 
 <script setup>
-import { provide, reactive, ref } from 'vue'
+import { provide, reactive, ref, onMounted } from 'vue'
 import { ElConfigProvider } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 
 import { useBreakpoint } from './utils/useBreakpoint'
+import { getFeatures } from './api'
 import Left from './components/left/LeftIndex.vue'
 import Right from './components/right/RightIndex.vue'
 import MobileShell from './components/mobile/MobileShell.vue'
@@ -23,6 +24,21 @@ import MapPicker from './components/MapPicker.vue'
 const { isTablet } = useBreakpoint()
 
 const locale = zhCn
+
+// MCP/Key 功能开关，默认全开避免首帧按钮闪烁；拉到后端结果后覆盖。
+const features = reactive({ mcp: true, key: true })
+provide('features', features)
+onMounted(async () => {
+  try {
+    const res = await getFeatures()
+    if (res && typeof res.mcp === 'boolean') {
+      features.mcp = res.mcp
+      features.key = res.key ?? res.mcp
+    }
+  } catch (e) {
+    // 拉取失败保持默认全开，行为与旧版一致
+  }
+})
 
 const groupDrawerVisible = ref(false)
 const openGroupDrawer = () => {

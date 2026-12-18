@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -153,8 +152,9 @@ func managerUIAvailable() bool {
 	return true
 }
 
-// stopAllBrowsers asks every running profile to close, killing stragglers after
-// 5s. Used on application exit so no Chromium windows are left behind.
+// stopAllBrowsers asks every running profile to close via shutdownProfile (CDP
+// graceful close → signal → Kill). Used on application exit so no Chromium
+// windows are left behind and sessions are written for tab restoration.
 func stopAllBrowsers() {
 	runningMu.Lock()
 	snapshot := make([]*runningProfile, 0, len(runningProfiles))
@@ -164,17 +164,12 @@ func stopAllBrowsers() {
 	runningMu.Unlock()
 
 	for _, rp := range snapshot {
-		if rp.cmd.Process == nil {
-			continue
-		}
-		if runtime.GOOS == "windows" {
-			closeWindowsByPID(uint32(rp.cmd.Process.Pid))
-		} else {
-			rp.cmd.Process.Signal(syscall.SIGTERM)
+		if rp.cmd != nil && rp.cmd.Process != nil {
+			go shutdownProfile(rp)
 		}
 	}
 
-	// Wait for all of them concurrently; kill whatever is still alive after 5s.
+	// 最后保险：等所有实例退出，超时仍未退出的再 Kill 一次。
 	allDone := make(chan struct{})
 	go func() {
 		for _, rp := range snapshot {
@@ -184,10 +179,10 @@ func stopAllBrowsers() {
 	}()
 	select {
 	case <-allDone:
-	case <-time.After(5 * time.Second):
+	case <-time.After(cdpCloseGrace + signalKillGrace + 2*time.Second):
 		for _, rp := range snapshot {
-			if rp.cmd.Process != nil {
-				rp.cmd.Process.Kill()
+			if rp.cmd != nil && rp.cmd.Process != nil {
+				_ = rp.cmd.Process.Kill()
 			}
 		}
 	}

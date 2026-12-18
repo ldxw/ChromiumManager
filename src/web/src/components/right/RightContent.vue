@@ -75,7 +75,7 @@
         <el-table-column
           :fixed="isMobile ? false : 'right'"
           label="操作"
-          :width="isMobile ? 152 : 200"
+          :width="isMobile ? 152 : 260"
         >
           <template #default="scope">
             <template v-if="runningSet.has(scope.row._id)">
@@ -86,6 +86,7 @@
                 关闭
               </el-button>
               <el-button size="small" @click.stop="onEditClick(scope.row)">编辑</el-button>
+              <el-button size="small" @click.stop="onStartupClick(scope.row)">标签</el-button>
             </template>
             <template v-else>
               <el-button type="primary" size="small" @click.stop="onLaunchClick(scope.row)">
@@ -95,6 +96,7 @@
               <el-button size="small" @click.stop="onRegenerateFingerprintClick(scope.row)">
                 换指纹
               </el-button>
+              <el-button size="small" @click.stop="onStartupClick(scope.row)">标签</el-button>
               <el-button size="small" class="delete" @click.stop="onDeleteClick(scope.row)">
                 删除
               </el-button>
@@ -142,11 +144,13 @@
               <el-button type="success" size="small" @click="onShowClick(row)">激活</el-button>
               <el-button type="danger" size="small" @click="onStopClick(row)">关闭</el-button>
               <el-button size="small" @click="onEditClick(row)">编辑</el-button>
+              <el-button size="small" @click="onStartupClick(row)">标签</el-button>
             </template>
             <template v-else>
               <el-button type="primary" size="small" @click="onLaunchClick(row)">启动</el-button>
               <el-button size="small" @click="onEditClick(row)">编辑</el-button>
               <el-button size="small" @click="onRegenerateFingerprintClick(row)">换指纹</el-button>
+              <el-button size="small" @click="onStartupClick(row)">标签</el-button>
               <el-button size="small" class="delete" @click="onDeleteClick(row)">删除</el-button>
             </template>
           </div>
@@ -486,6 +490,35 @@
         <el-button type="primary" @click="onCookieImportConfirm">确定</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="startupDialog"
+      title="标签页启动设置"
+      width="560"
+      class="responsive-dialog"
+    >
+      <div class="startup-hint">设置本设备启动时打开哪些页面，与浏览器「启动时」设置一致。</div>
+      <el-radio-group v-model="startupForm.mode" class="startup-modes">
+        <el-radio value="newtab">新标签页</el-radio>
+        <el-radio value="restore">继续上次会话</el-radio>
+        <el-radio value="urls">打开指定几个页面</el-radio>
+      </el-radio-group>
+      <div v-if="startupForm.mode === 'urls'" class="startup-urls">
+        <div class="startup-hint">每行一个 URL，启动时按填写顺序打开。仅支持 http/https。</div>
+        <el-input
+          v-model="startupForm.urlsText"
+          type="textarea"
+          :rows="8"
+          resize="none"
+          placeholder="https://example.com
+https://example.org"
+        ></el-input>
+      </div>
+      <template #footer>
+        <el-button @click="startupDialog = false">取消</el-button>
+        <el-button type="primary" :loading="startupSaving" @click="onStartupSave">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -524,7 +557,9 @@ import {
   stopProfile,
   showProfile,
   exportCookies,
-  importCookies
+  importCookies,
+  getProfileStartup,
+  setProfileStartup
 } from '@/api'
 import { validateForm } from '@/utils/common'
 import {
@@ -566,6 +601,11 @@ const cookieDialog = ref(false)
 const cookieImportRow = ref(null)
 const cookieFormRef = ref(null)
 const cookieForm = reactive({ text: '' })
+
+const startupDialog = ref(false)
+const startupSaving = ref(false)
+const startupRow = ref(null)
+const startupForm = reactive({ mode: 'restore', urlsText: '' })
 const cookieRules = {
   text: [
     {
@@ -946,6 +986,38 @@ const onCookieExport = async (row) => {
   }
 }
 
+const onStartupClick = async (row) => {
+  startupRow.value = row
+  startupForm.mode = 'restore'
+  startupForm.urlsText = ''
+  try {
+    const cfg = await getProfileStartup(row._id)
+    startupForm.mode = cfg?.mode || 'restore'
+    if (Array.isArray(cfg?.urls)) startupForm.urlsText = cfg.urls.join('\n')
+  } catch (err) {
+    if (!err?.silent) ElMessage.error('读取启动设置失败: ' + (err?.message || err))
+  }
+  startupDialog.value = true
+}
+
+const onStartupSave = async () => {
+  if (!startupRow.value) return
+  const urls = startupForm.urlsText
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  startupSaving.value = true
+  try {
+    await setProfileStartup({ id: startupRow.value._id, mode: startupForm.mode, urls })
+    ElMessage.success('标签页启动设置已保存！')
+    startupDialog.value = false
+  } catch (err) {
+    if (!err?.silent) ElMessage.error('保存失败: ' + (err?.message || err))
+  } finally {
+    startupSaving.value = false
+  }
+}
+
 const toggleFeature = (feature, enabled) => {
   const arr = model.form.fp.disableFeatures
   if (enabled) {
@@ -1225,5 +1297,23 @@ defineExpose({
       color: var(--el-color-primary);
     }
   }
+}
+
+.startup-hint {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  margin-bottom: 12px;
+  line-height: 1.5;
+}
+
+.startup-modes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.startup-urls {
+  margin-top: 16px;
 }
 </style>
