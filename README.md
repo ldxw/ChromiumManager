@@ -94,6 +94,15 @@ docker run -d \
   tumi/chromium-manager:latest
 ```
 
+### Windows 免安装版
+
+从 [Releases](https://github.com/ldxw/ChromiumManager/releases) 下载对应架构的压缩包，解压后运行 `ChromiumManager.exe` 即可，无需安装：
+
+- `ChromiumManager-<版本>-windows-x64-免安装版.zip`：64 位 x86 处理器（Intel / AMD）
+- `ChromiumManager-<版本>-windows-arm64-免安装版.zip`：ARM64 处理器
+
+包内已包含 Chromium 内核和管理器，指纹由管理器运行时注入，解压即用。不确定架构时选 `x64`。
+
 ### 通过以下网址访问应用
 
 * https://yourhost:3001/
