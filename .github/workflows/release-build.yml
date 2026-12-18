@@ -155,7 +155,9 @@ jobs:
         uses: goreleaser/goreleaser-action@v7
         with:
           version: v2.20.3
-          args: build --clean --parallelism 4
+          # 手动分支触发时 HEAD 不在 tag 上，--snapshot 跳过 tag/commit 校验；
+          # binary 名与绿色包标签都不依赖 goreleaser version，产物结构不变。
+          args: build --clean --snapshot --parallelism 4
       - name: 收集 manager Windows 二进制
         run: |
           mkdir -p "$RUNNER_TEMP/manager"
