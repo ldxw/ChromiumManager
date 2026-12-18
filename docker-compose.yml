@@ -1,20 +1,21 @@
 # ChromiumManager 部署示例
 #
 # 用法：
-#   1. 把 image 换成你要用的版本，标签形如 <Chromium 版本号>-mcp-keys，镜像不提供 latest
-#      （该版本另有带 UTC+8 构建时间的标签 <版本号>-mcp-keys-<YYYYMMDD>-<HHMM>，可选）
+#   1. 把 image 换成你要用的版本，标签形如 <Chromium 版本号>-mcp-key-settings，镜像不提供 latest
+#      （该版本另有带 UTC+8 构建时间的标签 <版本号>-mcp-key-settings-<YYYYMMDD>-<HHMM>，可选）
 #   2. 按需放开下面被注释的变量
 #   3. docker compose up -d
 #
 # 详细说明见 README 的「安装指南」与「🤖 MCP 支持」。
 services:
   chromium-manager:
-    image: ghcr.io/ldxw/chromium-manager:156.0.8078.79-1-mcp-keys
+    image: ghcr.io/ldxw/chromium-manager:159.0.8154.58-2-mcp-key-settings
     container_name: chromium-manager
 
-    # 使用 Docker 默认的 bridge 网络，容器端口经下面的 ports 映射到宿主机。
-    # 要接入自定义网络时删掉这一行，改用 networks: 指定。
-    network_mode: bridge
+    # 接入自定义 bridge 网络（网段见文件末尾 networks），容器端口仍经 ports 映射到宿主机。
+    # 想退回 Docker 默认 bridge 时删掉这里和文件末尾 networks 段，换成 network_mode: bridge。
+    networks:
+      - chromium-net
 
     # Chromium 多进程渲染需要较大的共享内存，低于 1gb 容易出现渲染进程崩溃
     shm_size: 1gb
@@ -90,3 +91,13 @@ services:
       - ./config:/config
 
     restart: unless-stopped
+
+# 自定义 bridge 网络：固定容器网段，便于按 IP 做防火墙规则或静态分配地址。
+# subnet 与 gateway 按宿主机实际规划调整，避免和已有网段/宿主网段冲突。
+networks:
+  chromium-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+          gateway: 172.28.0.1

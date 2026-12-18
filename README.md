@@ -74,9 +74,10 @@
 ```yaml
 services:
   chromium-manager:
-    image: ghcr.io/ldxw/chromium-manager:156.0.8078.79-1-mcp-keys
+    image: ghcr.io/ldxw/chromium-manager:159.0.8154.58-2-mcp-key-settings
     container_name: chromium-manager
-    network_mode: bridge
+    networks:
+      - chromium-net
     shm_size: 1gb
     environment:
       - PUID=1000
@@ -100,6 +101,14 @@ services:
     volumes:
       - ./config:/config
     restart: unless-stopped
+
+networks:
+  chromium-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+          gateway: 172.28.0.1
 ```
 
 ```bash
@@ -112,9 +121,10 @@ docker compose up -d
 挂载点这一层的属主，不递归，之后改值不会修好旧文件。原理与补救办法见
 「环境变量 → PUID / PGID 只能设一次」。
 
-`network_mode: bridge` 是显式写出 Docker 的默认网络模式，与 `ports` 映射配合使用。如果你要把
-容器接进自定义网络（例如让别的容器按名字访问），把这一行删掉，改用 `networks:` 指定即可，
-端口映射依然有效。
+`chromium-net` 是自定义 bridge 网络，固定容器网段为 `172.28.0.0/16`、网关 `172.28.0.1`，
+便于按 IP 做防火墙规则或静态分配地址；subnet 按宿主机实际网段规划调整，避免冲突。端口仍经
+`ports` 映射到宿主机。想退回 Docker 默认 bridge，删掉 `networks` 两处（服务内引用和文件末尾
+定义），换成 `network_mode: bridge`，端口映射不受影响。
 
 `shm_size: 1gb` 建议保留：Chromium 多进程渲染依赖共享内存，低于 1GB 容易出现渲染进程崩溃。
 
@@ -136,7 +146,7 @@ docker run -d \
   -p 10102:10102 \
   -v ./config:/config \
   --restart unless-stopped \
-  ghcr.io/ldxw/chromium-manager:156.0.8078.79-1-mcp-keys
+  ghcr.io/ldxw/chromium-manager:159.0.8154.58-2-mcp-key-settings
 ```
 
 首次打开 Web 界面，在「主密钥」页一键生成加密主密钥：落盘到 `-v ./config:/config`
@@ -148,23 +158,19 @@ docker run -d \
 key 与加密主密钥的方式（`MCP_TOKEN` / `MCP_KEY_ENC_KEY` 等）仍受支持，常规部署不必定义，
 详见「🤖 MCP 支持」。多 key 只能通过后台「Key 管理」页添加，不再支持 `MCP_KEYS` 环境变量。
 
-镜像不带 `latest`，标签形式为 `<Chromium 版本号>-<变体>`，上例中的 `156.0.8078.79-1`
-即二进制来源的 Release 版本。
+镜像不带 `latest`，标签形式为 `<Chromium 版本号>-mcp-key-settings`，上例中的 `159.0.8154.58-2`
+即二进制来源的 Release 版本，`mcp-key-settings` 表示支持后台多 key 管理与设置的版本。
 
-`-mcp` 后缀是只支持单个 `MCP_TOKEN` 的修复版，`-mcp-key-settings` 是支持后台多 key 管理
-与设置的版本（同样包含前者的全部修复）；两个标签各自独立发布，构建其中一个不会覆盖另一个。
-
-`-mcp-keys` 的镜像每次构建会同时打两个标签：
+`-mcp-key-settings` 镜像每次构建会同时打两个标签：
 
 ```
-ghcr.io/ldxw/chromium-manager:156.0.8078.79-1-mcp-keys                 # 固定标签，长期引用这个
-ghcr.io/ldxw/chromium-manager:156.0.8078.79-1-mcp-keys-20261110-1542   # 构建时间，UTC+8
+ghcr.io/ldxw/chromium-manager:159.0.8154.58-2-mcp-key-settings                 # 固定标签，长期引用这个
+ghcr.io/ldxw/chromium-manager:159.0.8154.58-2-mcp-key-settings-20261218-0200   # 构建时间，UTC+8
 ```
 
 时间标签的格式是 `<年><月><日>-<时><分>`，北京时间（UTC+8）、24 小时制、精确到分钟，
 同一版本反复构建时用来区分具体是哪一次产物。两个标签指向同一份 manifest list，拉哪个都
 是一样的镜像；同一分钟内重跑会落到同一个时间标签（后者覆盖前者）。
-`-mcp` 标签没有时间标签，只有 `-mcp-keys` 有。
 
 `-e PUID=$(id -u)` 取的是执行这条命令的用户，适合在宿主机上直接跑；在别的机器上准备
 compose 文件时，换成目标宿主机 `id -u` / `id -g` 的实际数字。
@@ -603,16 +609,16 @@ Docker Hub，构建由 `.github/workflows/release-build.yml` 完成：
 - `push_ghcr` **默认勾选**，取消后本次完全不碰 GHCR，可以只推阿里云或 Docker Hub。
   GHCR 鉴权用仓库自带的 `GITHUB_TOKEN`，不需要额外 secret。
 - 勾选 `push_aliyun` 后推送一份到
-  `<ALIYUN_REGISTRY>/<ALIYUN_NAMESPACE>/chromium-manager:<版本号>-mcp-keys`，
+  `<ALIYUN_REGISTRY>/<ALIYUN_NAMESPACE>/chromium-manager:<版本号>-mcp-key-settings`，
   需要在仓库 Secrets 里配置 `ALIYUN_REGISTRY`、`ALIYUN_NAMESPACE`、
   `ALIYUN_USERNAME`、`ALIYUN_PASSWORD`；缺任意一个会在构建前直接失败。
 - 勾选 `push_dockerhub` 后推送一份到
-  `<DOCKERHUB_USERNAME>/chromium-manager:<版本号>-mcp-keys`，需要在仓库 Secrets 里配置
+  `<DOCKERHUB_USERNAME>/chromium-manager:<版本号>-mcp-key-settings`，需要在仓库 Secrets 里配置
   `DOCKERHUB_USERNAME` 与 `DOCKERHUB_TOKEN`；缺任意一个会在构建前直接失败。
 - 三个开关可以任意组合，至少勾选一个；全不勾选会在解析参数阶段直接失败。
-- 构建 `linux/amd64` 与 `linux/arm64` 两个架构，标签固定带 `-mcp-keys` 后缀。
-- 每次构建同时推两个标签：固定的 `<版本号>-mcp-keys` 与带 UTC+8 构建时间的
-  `<版本号>-mcp-keys-<YYYYMMDD>-<HHMM>`。两个标签共享同一个 manifest list，
+- 构建 `linux/amd64` 与 `linux/arm64` 两个架构，标签固定带 `-mcp-key-settings` 后缀。
+- 每次构建同时推两个标签：固定的 `<版本号>-mcp-key-settings` 与带 UTC+8 构建时间的
+  `<版本号>-mcp-key-settings-<YYYYMMDD>-<HHMM>`。两个标签共享同一个 manifest list，
   多打一个标签不额外增加构建或上传成本；时间按 `date -u -d '+8 hours' +%Y%m%d-%H%M` 取，
   不依赖 runner 上的 tzdata（`TZ=Asia/Shanghai` 在缺 tzdata 时会静默退回 UTC）。
 - 构建失败会自动重试最多 3 次，用于绕过拉取基础镜像时的偶发 429。
@@ -1022,7 +1028,7 @@ seccomp 并设 `CHROME_SANDBOX=1`，此时不加 `--no-sandbox`，那条提示�
 docker run -d --name chromium-manager \
   --security-opt seccomp=unconfined \
   -e CHROME_SANDBOX=1 \
-  ghcr.io/ldxw/chromium-manager:156.0.8078.79-1-mcp-keys
+  ghcr.io/ldxw/chromium-manager:159.0.8154.58-2-mcp-key-settings
 ```
 
 注意 `seccomp=unconfined` 会让整个容器失去 seccomp 过滤，不只是 Chromium。
