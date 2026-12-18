@@ -84,6 +84,7 @@ concurrency:
 
 env:
   UPSTREAM_REPO: ungoogled-software/ungoogled-chromium-portablelinux
+  WINDOWS_REPO: ungoogled-software/ungoogled-chromium-windows
 
 jobs:
   repack:
@@ -209,7 +210,35 @@ jobs:
             done <<< "$(gh release view "${tag}" --repo "${UPSTREAM_REPO}" \
               --json assets --jq '.assets[].name' 2>/dev/null || true)"
 
-            # 期望在目标 Release 里出现的附件：压缩包原样保留，全量模式下再加上游其余附件
+            # 由 Linux tag 提取基础版本（如 159.0.8154.58-2 -> 159.0.8154.58），
+            # 在 windows 上游找同基础版本的最新正式 release。两条版本线后缀独立演进
+            # （-2 vs -1.1），按基础版本匹配是合理近似；找不到就只同步 Linux，不整批失败。
+            base_version="$(printf '%s' "${tag}" | sed -E 's/^([0-9][0-9.]*[0-9]).*/\1/')"
+            win_tag=""
+            if [ -n "${base_version}" ]; then
+              win_tag="$(
+                gh api --paginate -H "Accept: application/vnd.github+json" \
+                  "repos/${WINDOWS_REPO}/releases?per_page=100" \
+                  --jq ".[] | select(.draft == false and .prerelease == false) | .tag_name" \
+                  2>/dev/null \
+                  | grep -E "^${base_version//./\\.}([^0-9]|$)" \
+                  | sort -V | tail -1 || true
+              )"
+            fi
+
+            windows_assets=()
+            if [ -n "${win_tag}" ]; then
+              echo "匹配到 Windows 上游版本：${win_tag}（基础版本 ${base_version}）"
+              while IFS= read -r a; do
+                [ -n "${a}" ] && windows_assets+=("${a}")
+              done <<< "$(gh release view "${win_tag}" --repo "${WINDOWS_REPO}" \
+                --json assets --jq '.assets[].name' 2>/dev/null || true)"
+            else
+              echo "未找到基础版本 ${base_version} 对应的 Windows Release，本版本只同步 Linux"
+            fi
+
+            # 期望在目标 Release 里出现的附件：Linux/Windows 压缩包原样保留，
+            # 全量模式下再加上游其余附件（含 Windows installer）。
             expected=()
             archives=()
             for a in "${upstream_assets[@]}"; do
@@ -225,10 +254,26 @@ jobs:
                   ;;
               esac
             done
+            # Windows 只取 x64 与 arm64 压缩包（与 manager 二进制配对），跳过 x86/installer
+            win_archives=()
+            for a in "${windows_assets[@]}"; do
+              case "${a}" in
+                *_windows_x64.zip|*_windows_arm64.zip)
+                  expected+=("${a}")
+                  archives+=("${a}")
+                  win_archives+=("${a}")
+                  ;;
+                *)
+                  if [ "${FETCH_ALL_ASSETS:-false}" = "true" ]; then
+                    expected+=("${a}")
+                  fi
+                  ;;
+              esac
+            done
 
             if [ "${#archives[@]}" -eq 0 ]; then
-              echo "该版本没有 *_linux.tar.xz 附件，跳过：${tag}"
-              failures+=("${tag}:无 linux 包")
+              echo "该版本没有 linux/windows 压缩包附件，跳过：${tag}"
+              failures+=("${tag}:无 linux/windows 包")
               continue
             fi
 
@@ -259,20 +304,35 @@ jobs:
 
             if [ "${FETCH_ALL_ASSETS:-false}" = "true" ]; then
               dl_args=()
-              echo "拉取范围：该版本全部附件"
+              echo "拉取范围：该版本全部附件（Linux + Windows）"
             else
               dl_args=(--pattern '*_linux.tar.xz')
-              echo "拉取范围：仅 *_linux.tar.xz 压缩包"
+              echo "拉取范围：仅 Linux *_linux.tar.xz + Windows x64/arm64 zip"
             fi
 
+            # Linux 与 Windows 分别下载、分别容错：某一侧失败不影响另一侧。
             if ! gh release download "${tag}" \
                    --repo "${UPSTREAM_REPO}" \
                    "${dl_args[@]}" \
                    --dir "${dl}"; then
-              echo "下载失败，跳过：${tag}"
-              failures+=("${tag}:下载失败")
+              echo "Linux 附件下载失败，跳过该版本：${tag}"
+              failures+=("${tag}:linux 下载失败")
               rm -rf "${work}"
               continue
+            fi
+
+            if [ -n "${win_tag}" ]; then
+              if [ "${FETCH_ALL_ASSETS:-false}" = "true" ]; then
+                win_dl_args=()
+              else
+                win_dl_args=(--pattern '*_windows_x64.zip' --pattern '*_windows_arm64.zip')
+              fi
+              if ! gh release download "${win_tag}" \
+                     --repo "${WINDOWS_REPO}" \
+                     "${win_dl_args[@]}" \
+                     --dir "${dl}"; then
+                echo "警告：Windows 附件下载失败，本版本只同步 Linux：${win_tag}"
+              fi
             fi
 
             # 原样搬运：文件名与压缩格式均与上游一致，不做重压或改名
@@ -307,9 +367,13 @@ jobs:
               printf '%s\n\n' "${upstream_body}"
               printf -- '---\n\n'
               printf '本仓库同步自 `%s` 的 `%s`：\n\n' "${UPSTREAM_REPO}" "${tag}"
-              printf -- '- 附件与上游同名同格式（`*_linux.tar.xz`），原样搬运，未重新压缩\n'
+              printf -- '- Linux `*_linux.tar.xz` 与 Windows `*_windows_x64.zip` / `*_windows_arm64.zip` 原样搬运，未重新压缩\n'
+              if [ -n "${win_tag}" ]; then
+                printf -- '- Windows 内核来自 `%s` 的 `%s`\n' "${WINDOWS_REPO}" "${win_tag}"
+              fi
+              printf -- '- 指纹由 manager 运行时经 CDP 注入 JS 实现，与内核无关\n'
               if [ "${FETCH_ALL_ASSETS:-false}" = "true" ]; then
-                printf -- '- 该版本上游其余附件（AppImage、zsync 等）已原样同步\n'
+                printf -- '- 两上游该版本其余附件（AppImage、installer、zsync 等）已原样同步\n'
               fi
             } > "${notes_file}"
 

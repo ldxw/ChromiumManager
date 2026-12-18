@@ -585,8 +585,10 @@ sudo chown -R "$(id -u):$(id -g)" ./config
 3001 的人都可以直接操作管理界面。
 
 镜像默认发布到 GHCR（`ghcr.io/<owner>/chromium-manager`），也可以推阿里云镜像仓库或
-Docker Hub，构建由 `.github/workflows/docker-image.yml` 完成：
+Docker Hub，构建由 `.github/workflows/release-build.yml` 完成：
 
+- 手动触发时 `build_docker` **默认勾选**（构建并推送镜像），可再勾选 `build_windows`
+  组装 Windows x64/arm64 绿色版并上传回 Release；tag 推送则保持原有全量自动构建。
 - 手动触发，可选填 `release_tag`（二进制来源）与 `image_tag`（镜像标签）；
   两者留空时，前者取仓库最新的正式 Release，后者跟随前者。
 - `push_ghcr` **默认勾选**，取消后本次完全不碰 GHCR，可以只推阿里云或 Docker Hub。
