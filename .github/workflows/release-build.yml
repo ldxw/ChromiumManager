@@ -2,7 +2,7 @@ name: 构建 Release 产物
 
 # 从 Release 取 Chromium 二进制，按需构建产物：
 #   - build_docker（默认勾选）：构建并推送多架构 Docker 镜像；
-#   - build_windows（可选）：组装 Windows x64/arm64 绿色版并上传回 Release。
+#   - build_windows（可选）：组装 Windows x64/arm64 免安装版并上传回 Release。
 # tag 推送时 build/release job 仍会编译并上传 manager 四平台二进制到该 Release，
 # 手动触发则复用 Release 里已有的二进制。
 # Docker 镜像默认推到 GHCR，ghcr.io/<owner>/chromium-manager:<版本号>-mcp-key-settings 与
@@ -16,7 +16,7 @@ on:
         type: boolean
         default: true
       build_windows:
-        description: '组装 Windows 绿色版'
+        description: '组装 Windows 免安装版'
         required: false
         type: boolean
         default: false
@@ -120,12 +120,12 @@ jobs:
         run: gh release upload "$TAG" manager-* --repo "$GITHUB_REPOSITORY" --clobber
 
   # 把官方无指纹 Chromium zip 与现场编译的 manager-windows-*.exe 组装成
-  # 解压即用的绿色包：x64 / arm64 各一个，上传回该 Release。指纹由 manager 运行时
+  # 解压即用的免安装包：x64 / arm64 各一个，上传回该 Release。指纹由 manager 运行时
   # 经 CDP 注入，故用官方无指纹内核即可。tag 触发或手动勾选 build_windows 时运行。
   # 本 job 自行编译 manager Windows 二进制（含前端 go:embed），不依赖 build/release
   # job——那两个只在 tag 触发时跑，手动触发会被跳过，Release 里没有 manager exe。
   package-windows:
-    name: 组装 Windows 绿色版
+    name: 组装 Windows 免安装版
     if: |
       github.ref_type == 'tag' || inputs.build_windows == true
     runs-on: ubuntu-24.04
@@ -213,7 +213,7 @@ jobs:
             fi
           done
 
-      - name: 组装并上传绿色包
+      - name: 组装并上传免安装版
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.win-prep.outputs.release_tag }}
@@ -251,14 +251,27 @@ jobs:
             }
             cp "${mgr_dir}/${mgr}" "${stage}/ChromiumManager.exe"
 
-            final="${out}/ChromiumManager-${TAG}-windows-${arch}.zip"
+            final="${out}/ChromiumManager-${TAG}-windows-${arch}-免安装版.zip"
             rm -f "${final}"
             ( cd "${stage}" && zip -q -r -9 "${final}" . )
             echo "生成 ${final}（$(du -h "${final}" | cut -f1)）"
             rm -rf "${stage}"
           done
 
-          echo "上传绿色包到 Release ${TAG}"
+          # clobber 只覆盖同名资产；改名后旧命名的 zip 会残留，先删再传避免新旧并存。
+          # 仅匹配不带「免安装版」后缀的旧名，新命名不会命中。
+          echo "清理旧命名的 Windows 包"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
+            --jq '.assets[].name' | while IFS= read -r asset; do
+            case "${asset}" in
+              ChromiumManager-*-windows-x64.zip|ChromiumManager-*-windows-arm64.zip)
+                echo "删除旧附件 ${asset}"
+                gh release delete-asset "${TAG}" "${asset}" --repo "${GITHUB_REPOSITORY}" -y
+                ;;
+            esac
+          done
+
+          echo "上传免安装版到 Release ${TAG}"
           gh release upload "${TAG}" "${out}"/*.zip \
             --repo "${GITHUB_REPOSITORY}" --clobber
 

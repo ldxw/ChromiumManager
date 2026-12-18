@@ -169,6 +169,15 @@ ghcr.io/ldxw/chromium-manager:156.0.8078.79-1-mcp-keys-20261110-1542   # 构建�
 `-e PUID=$(id -u)` 取的是执行这条命令的用户，适合在宿主机上直接跑；在别的机器上准备
 compose 文件时，换成目标宿主机 `id -u` / `id -g` 的实际数字。
 
+### Windows 免安装版
+
+不想用 Docker 的话，从 [Releases](https://github.com/ldxw/ChromiumManager/releases) 下载对应架构的压缩包，解压后运行 `ChromiumManager.exe` 即可，无需安装：
+
+- `ChromiumManager-<版本>-windows-x64-免安装版.zip`：64 位 x86 处理器（Intel / AMD）
+- `ChromiumManager-<版本>-windows-arm64-免安装版.zip`：ARM64 处理器
+
+包内已包含 Chromium 内核和管理器，指纹由管理器运行时注入，解压即用。不确定架构时选 `x64`。
+
 ### 环境变量
 
 容器层面的变量，下表的「默认值」即镜像内的取值；`docker run -e` 或 compose 的
