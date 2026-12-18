@@ -116,30 +116,9 @@ func getCDPSession(profileID string) (*cdpSession, error) {
 		return nil, err
 	}
 	bc.sess = &cdpSession{client: client, session: sessionID, targetID: targetID}
-	bc.sess.applyAntiDetect(ctx)
+	// 指纹注入由 browser 级全局注入器在 CDP 就绪时统一完成（见 attachGlobalInjector），
+	// 不再在这里二次注入——否则同一页面 hook 叠加。
 	return bc.sess, nil
-}
-
-// antiDetectScript 在文档最早阶段抹掉 navigator.webdriver。
-// 启动参数 --disable-blink-features=AutomationControlled 只能把值压成 false，
-// "webdriver" in navigator 仍为 true，指纹检测站据此照样能认出 CDP 自动化。
-// 这里把属性连同原型链上的一起删掉，让两种判法都失效。
-const antiDetectScript = `
-Object.defineProperty(navigator, "webdriver", { get: () => undefined, configurable: true });
-delete Navigator.prototype.webdriver;
-delete navigator.webdriver;
-`
-
-// applyAntiDetect 注入反自动化脚本。addScriptToEvaluateOnNewDocument 覆盖后续
-// 导航；紧跟的 Runtime.evaluate 覆盖 attach 前就已打开的页面（addScript 对新
-// 文档才生效）。失败只忽略，不影响浏览器工具本身。
-func (s *cdpSession) applyAntiDetect(ctx context.Context) {
-	_, _ = s.call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{
-		"source": antiDetectScript,
-	})
-	_, _ = s.call(ctx, "Runtime.evaluate", map[string]any{
-		"expression": antiDetectScript,
-	})
 }
 
 // call 发一条页面级命令。

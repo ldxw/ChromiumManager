@@ -92,6 +92,9 @@
                 启动
               </el-button>
               <el-button size="small" @click.stop="onEditClick(scope.row)">编辑</el-button>
+              <el-button size="small" @click.stop="onRegenerateFingerprintClick(scope.row)">
+                换指纹
+              </el-button>
               <el-button size="small" class="delete" @click.stop="onDeleteClick(scope.row)">
                 删除
               </el-button>
@@ -143,6 +146,7 @@
             <template v-else>
               <el-button type="primary" size="small" @click="onLaunchClick(row)">启动</el-button>
               <el-button size="small" @click="onEditClick(row)">编辑</el-button>
+              <el-button size="small" @click="onRegenerateFingerprintClick(row)">换指纹</el-button>
               <el-button size="small" class="delete" @click="onDeleteClick(row)">删除</el-button>
             </template>
           </div>
@@ -515,6 +519,7 @@ import {
   addProfile,
   updateProfile,
   deleteProfile,
+  regenerateFingerprint,
   launchProfile,
   stopProfile,
   showProfile,
@@ -858,6 +863,24 @@ const onDeleteClick = (item) => {
         search()
       } catch (err) {
         if (!err?.silent) ElMessage({ type: 'error', showClose: true, message: '删除失败！' })
+      }
+    })
+    .catch(() => {})
+}
+
+const onRegenerateFingerprintClick = (item) => {
+  ElMessageBox.confirm(
+    '重新生成会给该配置换一套全新指纹（平台/品牌/核心/内存/分辨率等）。换指纹等同换浏览器身份，原有 Cookie 与登录态不会保留。确定继续？',
+    '重新生成指纹',
+    { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' }
+  )
+    .then(async () => {
+      try {
+        await regenerateFingerprint(item._id)
+        ElMessage({ type: 'success', showClose: true, message: '指纹已重新生成！' })
+        search()
+      } catch (err) {
+        if (!err?.silent) ElMessage.error('重新生成失败: ' + (err?.message || err))
       }
     })
     .catch(() => {})

@@ -38,6 +38,10 @@ export const deleteProfile = (id) => {
   return request.post(`/delete_profile`, { id })
 }
 
+export const regenerateFingerprint = (id) => {
+  return request.post(`/regenerate_fingerprint`, { id })
+}
+
 export const launchProfile = (data) => {
   return request.post(`/launch_profile`, data)
 }

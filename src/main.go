@@ -301,6 +301,7 @@ func startServer() {
 	mux.HandleFunc("POST /add_profile", addProfile)
 	mux.HandleFunc("POST /update_profile", updateProfile)
 	mux.HandleFunc("POST /delete_profile", deleteProfile)
+	mux.HandleFunc("POST /regenerate_fingerprint", regenerateProfileFingerprint)
 	mux.HandleFunc("POST /launch_profile", launchProfile)
 	mux.HandleFunc("POST /stop_profile", stopProfile)
 	mux.HandleFunc("GET /show_profile", showProfile)

@@ -26,6 +26,9 @@ type runningProfile struct {
 	// tools/list_running reads it.
 	devtoolsMu  sync.Mutex
 	devtoolsURL string
+	// injector 是 browser 级全局指纹注入器，持有独立 CDP 连接，随实例退出而关闭。
+	injectMu sync.Mutex
+	injector *globalInjector
 }
 
 func (rp *runningProfile) getDevToolsURL() string {

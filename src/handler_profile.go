@@ -410,7 +410,7 @@ func launchProfileByID(idStr string) error {
 
 	// Chromium writes the real port and ws path to DevToolsActivePort once CDP is
 	// ready; poll it in the background so list_running can report a devtools URL.
-	go watchDevToolsPort(rp, absUserDataDir)
+	go watchDevToolsPort(rp, absUserDataDir, p.Fingerprint)
 
 	go func() {
 		cmd.Wait()

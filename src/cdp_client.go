@@ -51,6 +51,26 @@ type cdpClient struct {
 	nextID    atomic.Int64
 	closed    chan struct{}
 	closeOnce sync.Once
+	// eventMu 保护 eventHandler：注入器在 dial 之后才挂上，readLoop 可能已在跑。
+	eventMu      sync.Mutex
+	eventHandler func(cdpMessage)
+}
+
+// setEventHandler 注册事件回调。注入器在 dial 之后调用；回调不要做阻塞性重活，
+// 需要发 CDP 命令请另起 goroutine，避免堵住 readLoop。
+func (c *cdpClient) setEventHandler(h func(cdpMessage)) {
+	c.eventMu.Lock()
+	c.eventHandler = h
+	c.eventMu.Unlock()
+}
+
+func (c *cdpClient) fireEvent(msg cdpMessage) {
+	c.eventMu.Lock()
+	h := c.eventHandler
+	c.eventMu.Unlock()
+	if h != nil {
+		h(msg)
+	}
 }
 
 // dialCDP 连接一个 DevTools websocket 地址（ws://127.0.0.1:PORT/devtools/browser/...）。
@@ -89,7 +109,8 @@ func (c *cdpClient) readLoop() {
 			continue
 		}
 		if msg.ID == 0 {
-			// 事件（Page.loadEventFired、Target.detachedFromTarget 等）当前不使用。
+			// 事件：交给注入器等订阅方（如 Target.attachedToTarget）。无订阅者时丢弃。
+			c.fireEvent(msg)
 			continue
 		}
 		c.mu.Lock()
