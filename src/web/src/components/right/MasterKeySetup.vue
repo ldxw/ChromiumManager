@@ -1,7 +1,14 @@
 <template>
-  <component :is="props.inline ? 'div' : ElDialog" v-bind="dialogBindings" class="responsive-dialog" :class="props.inline ? 'inline-panel' : ''">
+  <component
+    :is="props.inline ? 'div' : ElDialog"
+    v-bind="dialogBindings"
+    class="responsive-dialog"
+    :class="props.inline ? 'inline-panel' : ''"
+  >
     <el-alert type="info" :closable="false" show-icon class="mk-tip">
-      主密钥用于加密后台添加的 MCP key。一键生成会同时写入主文件和 .bak 备份（权限 0600），每次启动自动读取，无需在启动参数里配置任何环境变量。主文件误删时会自动从备份恢复；两份都丢了才需要强制重建，但那样原有加密 key 会全部作废、需重新添加。
+      主密钥用于加密后台添加的 MCP key。一键生成会同时写入主文件和 .bak 备份（权限
+      0600），每次启动自动读取，无需在启动参数里配置任何环境变量。主文件误删时会自动从备份恢复；两份都丢了才需要强制重建，但那样原有加密
+      key 会全部作废、需重新添加。
     </el-alert>
 
     <div v-loading="loading" class="mk-body">
@@ -16,7 +23,9 @@
           <span class="mk-mono">{{ status.fingerprint || '—' }}</span>
           <span class="mk-hint">（用于识别当前密钥，不是密钥本身）</span>
         </el-descriptions-item>
-        <el-descriptions-item label="依赖 key 数">{{ status.dbCipherCount ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="依赖 key 数">
+          {{ status.dbCipherCount ?? '—' }}
+        </el-descriptions-item>
         <el-descriptions-item label="主文件">
           <span class="mk-mono">{{ status.defaultPath || '—' }}</span>
           <el-tag :type="status.fileExists ? 'success' : 'info'" size="small" class="mk-file-tag">
@@ -25,7 +34,11 @@
         </el-descriptions-item>
         <el-descriptions-item label="备份文件">
           <span class="mk-mono">{{ status.defaultPath ? status.defaultPath + '.bak' : '—' }}</span>
-          <el-tag :type="status.backupExists ? 'success' : 'warning'" size="small" class="mk-file-tag">
+          <el-tag
+            :type="status.backupExists ? 'success' : 'warning'"
+            size="small"
+            class="mk-file-tag"
+          >
             {{ status.backupExists ? '存在' : '缺失' }}
           </el-tag>
         </el-descriptions-item>
@@ -47,7 +60,10 @@
         show-icon
         class="mk-state-alert"
         title="主密钥丢失，库中加密 key 已无法解开"
-        :description="(status.blockedReason || status.message) + ' 主文件误删会自动从 .bak 恢复；若主文件和备份都已丢失，才可在下方强制重建——但所有加密 key 将作废，需要逐一重新添加。'"
+        :description="
+          (status.blockedReason || status.message) +
+          ' 主文件误删会自动从 .bak 恢复；若主文件和备份都已丢失，才可在下方强制重建——但所有加密 key 将作废，需要逐一重新添加。'
+        "
       ></el-alert>
       <el-alert
         v-else-if="status.configured && (status.source === 'file' || status.source === 'backup')"
@@ -56,9 +72,11 @@
         show-icon
         class="mk-state-alert"
         title="主密钥已就绪"
-        :description="status.source === 'backup'
-          ? '主文件缺失，已从 .bak 备份临时恢复。建议检查数据目录权限，确保备份可写。'
-          : '重启后自动读取，无需环境变量。主文件与 .bak 备份请一并保管好。'"
+        :description="
+          status.source === 'backup'
+            ? '主文件缺失，已从 .bak 备份临时恢复。建议检查数据目录权限，确保备份可写。'
+            : '重启后自动读取，无需环境变量。主文件与 .bak 备份请一并保管好。'
+        "
       ></el-alert>
       <el-alert
         v-else-if="status.blockedReason"
@@ -70,18 +88,18 @@
       ></el-alert>
 
       <div class="mk-actions">
-        <el-button
-          type="primary"
-          :disabled="!status.canInitialize"
-          @click="onInitClick"
-        >一键生成主密钥</el-button>
-        <el-button
-          type="danger"
-          plain
-          :disabled="!status.canRebuild"
-          @click="onRebuildClick"
-        >强制重建主密钥</el-button>
-        <span v-if="!status.canInitialize && !status.canRebuild && !status.configured" class="mk-hint">{{ status.blockedReason }}</span>
+        <el-button type="primary" :disabled="!status.canInitialize" @click="onInitClick">
+          一键生成主密钥
+        </el-button>
+        <el-button type="danger" plain :disabled="!status.canRebuild" @click="onRebuildClick">
+          强制重建主密钥
+        </el-button>
+        <span
+          v-if="!status.canInitialize && !status.canRebuild && !status.configured"
+          class="mk-hint"
+        >
+          {{ status.blockedReason }}
+        </span>
       </div>
     </div>
   </component>
@@ -142,11 +160,16 @@ const status = reactive({
 
 const sourceText = computed(() => {
   switch (status.source) {
-    case 'env': return '环境变量 MCP_KEY_ENC_KEY'
-    case 'envfile': return '环境变量 MCP_KEY_ENC_KEY_FILE 指向的文件'
-    case 'file': return '数据目录密钥文件'
-    case 'backup': return '数据目录 .bak 备份（主文件缺失时自动恢复）'
-    default: return '—'
+    case 'env':
+      return '环境变量 MCP_KEY_ENC_KEY'
+    case 'envfile':
+      return '环境变量 MCP_KEY_ENC_KEY_FILE 指向的文件'
+    case 'file':
+      return '数据目录密钥文件'
+    case 'backup':
+      return '数据目录 .bak 备份（主文件缺失时自动恢复）'
+    default:
+      return '—'
   }
 })
 

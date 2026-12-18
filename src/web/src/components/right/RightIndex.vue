@@ -6,10 +6,26 @@
           <Expand />
         </el-icon>
         <span>配置列表</span>
-        <el-button v-if="!isMobile" text bg size="small" :icon="Key" class="key-manage-btn" @click="keyDialog = true">
+        <el-button
+          v-if="!isMobile"
+          text
+          bg
+          size="small"
+          :icon="Key"
+          class="key-manage-btn"
+          @click="keyDialog = true"
+        >
           Key 管理
         </el-button>
-        <el-button v-if="!isMobile" text bg size="small" :icon="Lock" class="key-manage-btn" @click="masterKeyDialog = true">
+        <el-button
+          v-if="!isMobile"
+          text
+          bg
+          size="small"
+          :icon="Lock"
+          class="key-manage-btn"
+          @click="masterKeyDialog = true"
+        >
           主密钥
         </el-button>
       </div>
@@ -75,7 +91,16 @@
 
 <script setup>
 import { inject, provide, reactive, ref, computed, watch, onMounted } from 'vue'
-import { Search, Refresh, Plus, ArrowDown, CircleClose, Expand, Key, Lock } from '@element-plus/icons-vue'
+import {
+  Search,
+  Refresh,
+  Plus,
+  ArrowDown,
+  CircleClose,
+  Expand,
+  Key,
+  Lock
+} from '@element-plus/icons-vue'
 import { getProxies } from '@/api'
 import { useBreakpoint } from '@/utils/useBreakpoint'
 

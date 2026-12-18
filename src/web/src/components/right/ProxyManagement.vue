@@ -1,5 +1,10 @@
 <template>
-  <component :is="props.inline ? 'div' : ElDialog" v-bind="dialogBindings" class="responsive-dialog" :class="props.inline ? 'inline-panel' : ''">
+  <component
+    :is="props.inline ? 'div' : ElDialog"
+    v-bind="dialogBindings"
+    class="responsive-dialog"
+    :class="props.inline ? 'inline-panel' : ''"
+  >
     <div class="proxy-header">
       <el-input
         v-model="keyword"

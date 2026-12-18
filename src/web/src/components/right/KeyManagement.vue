@@ -1,8 +1,14 @@
 <template>
-  <component :is="props.inline ? 'div' : ElDialog" v-bind="dialogBindings" class="responsive-dialog" :class="props.inline ? 'inline-panel' : ''">
+  <component
+    :is="props.inline ? 'div' : ElDialog"
+    v-bind="dialogBindings"
+    class="responsive-dialog"
+    :class="props.inline ? 'inline-panel' : ''"
+  >
     <div class="key-header">
       <el-alert type="info" :closable="false" show-icon class="key-tip">
-        每个 key 对应一个独立配置，外部使用方只能操作自己那一个。key 以 AES-GCM 加密存储，列表只显示脱敏前缀。可给每个 key 单独设置 MCP 连接地址，并生成带票据的下载地址。
+        每个 key 对应一个独立配置，外部使用方只能操作自己那一个。key 以 AES-GCM
+        加密存储，列表只显示脱敏前缀。可给每个 key 单独设置 MCP 连接地址，并生成带票据的下载地址。
       </el-alert>
       <el-button type="primary" :icon="Plus" @click="onAddClick">添加 Key</el-button>
     </div>
@@ -14,69 +20,137 @@
           <div class="dh-tip">key 没单独配「连接地址」时使用；留空则按访问地址自动推断。</div>
         </div>
         <div class="dh-controls">
-          <el-input v-model="defaultHTTP" placeholder="如 http://192.168.1.10:10102" clearable></el-input>
-          <el-button type="primary" plain :loading="defaultHTTPLoading" @click="onSaveDefaultHTTP">保存</el-button>
+          <el-input
+            v-model="defaultHTTP"
+            placeholder="如 http://192.168.1.10:10102"
+            clearable
+          ></el-input>
+          <el-button type="primary" plain :loading="defaultHTTPLoading" @click="onSaveDefaultHTTP">
+            保存
+          </el-button>
         </div>
       </div>
       <div v-if="envHttp" class="dh-env">
-        环境变量 MCP_SHIM_CDP_URL={{ envHttp }}，{{ envShadowed ? '当前被全局默认地址覆盖（全局默认优先）' : '未设置全局默认地址时由它生效' }}。
+        环境变量 MCP_SHIM_CDP_URL={{ envHttp }}，{{
+          envShadowed ? '当前被全局默认地址覆盖（全局默认优先）' : '未设置全局默认地址时由它生效'
+        }}。
       </div>
       <div class="dh-row ttl-row">
         <div class="dh-info">
           <div class="dh-label">票据有效期</div>
-          <div class="dh-tip">下载脚本里的票据 TTL，Go 时长写法（如 24h / 12h / 30m）。留空恢复默认 24h。当前生效：{{ ticketEffective }}（{{ ttlSourceText }}）。</div>
+          <div class="dh-tip">
+            下载脚本里的票据 TTL，Go 时长写法（如 24h / 12h / 30m）。留空恢复默认 24h。当前生效：{{
+              ticketEffective
+            }}（{{ ttlSourceText }}）。
+          </div>
         </div>
         <div class="dh-controls">
           <el-input v-model="ticketTTL" placeholder="如 24h，留空恢复默认" clearable></el-input>
-          <el-button type="primary" plain :loading="ticketTTLLoading" @click="onSaveTicketTTL">保存</el-button>
+          <el-button type="primary" plain :loading="ticketTTLLoading" @click="onSaveTicketTTL">
+            保存
+          </el-button>
         </div>
       </div>
       <div v-if="ttlEnvTtl" class="dh-env">
-        环境变量 MCP_SHIM_TICKET_TTL={{ ttlEnvTtl }}，{{ ttlEnvShadowed ? '当前被后台设置覆盖（后台优先）' : '未设置后台值时由它生效' }}。
+        环境变量 MCP_SHIM_TICKET_TTL={{ ttlEnvTtl }}，{{
+          ttlEnvShadowed ? '当前被后台设置覆盖（后台优先）' : '未设置后台值时由它生效'
+        }}。
       </div>
       <div class="dh-row map-row">
         <div class="dh-info">
           <div class="dh-label">地图服务（隐私）</div>
-          <div class="dh-tip">位置选择默认把坐标/搜索词发往 OpenStreetMap 与 Nominatim。可改填自建服务，或开启「关闭地理编码」阻断位置与浏览器语言外发（此时仍可手动在地图点选，仅不显示地名）。</div>
+          <div class="dh-tip">
+            位置选择默认把坐标/搜索词发往 OpenStreetMap 与
+            Nominatim。可改填自建服务，或开启「关闭地理编码」阻断位置与浏览器语言外发（此时仍可手动在地图点选，仅不显示地名）。
+          </div>
         </div>
       </div>
       <div class="map-fields">
         <div class="map-field">
           <span class="mf-label">瓦片地址</span>
-          <el-input v-model="mapTileURL" :placeholder="defaultTileURL || '留空恢复默认'" clearable></el-input>
+          <el-input
+            v-model="mapTileURL"
+            :placeholder="defaultTileURL || '留空恢复默认'"
+            clearable
+          ></el-input>
         </div>
         <div class="map-field">
           <span class="mf-label">地理编码基址</span>
-          <el-input v-model="mapGeocodeURL" :placeholder="defaultGeoURL || '留空恢复默认'" :disabled="mapGeocodeOff" clearable></el-input>
+          <el-input
+            v-model="mapGeocodeURL"
+            :placeholder="defaultGeoURL || '留空恢复默认'"
+            :disabled="mapGeocodeOff"
+            clearable
+          ></el-input>
         </div>
         <div class="map-field map-actions">
           <el-checkbox v-model="mapGeocodeOff">关闭地理编码（不外发坐标/搜索词）</el-checkbox>
-          <el-button type="primary" plain :loading="mapLoading" @click="onSaveMapServices">保存</el-button>
+          <el-button type="primary" plain :loading="mapLoading" @click="onSaveMapServices">
+            保存
+          </el-button>
         </div>
       </div>
     </div>
 
     <div class="key-table-wrap">
       <el-table v-loading="loading" :data="list" class="key-table" highlight-current-row stripe>
-        <el-table-column prop="maskedKey" label="Key" width="120" show-overflow-tooltip></el-table-column>
-        <el-table-column prop="groupName" label="分组" width="110" show-overflow-tooltip></el-table-column>
+        <el-table-column
+          prop="maskedKey"
+          label="Key"
+          width="120"
+          show-overflow-tooltip
+        ></el-table-column>
+        <el-table-column
+          prop="groupName"
+          label="分组"
+          width="110"
+          show-overflow-tooltip
+        ></el-table-column>
         <el-table-column prop="name" label="配置名" show-overflow-tooltip></el-table-column>
-        <el-table-column prop="slug" label="下载后缀" width="120" show-overflow-tooltip></el-table-column>
-        <el-table-column v-if="!isMobile" prop="cdpHttp" label="连接地址" min-width="180" show-overflow-tooltip>
+        <el-table-column
+          prop="slug"
+          label="下载后缀"
+          width="120"
+          show-overflow-tooltip
+        ></el-table-column>
+        <el-table-column
+          v-if="!isMobile"
+          prop="cdpHttp"
+          label="连接地址"
+          min-width="180"
+          show-overflow-tooltip
+        >
           <template #default="scope">{{ scope.row.cdpHttp || '自动推断' }}</template>
         </el-table-column>
         <el-table-column label="自启" width="70" align="center">
           <template #default="scope">
-            <el-tag v-if="scope.row.autoLaunch" type="success" size="small" effect="plain">开</el-tag>
+            <el-tag v-if="scope.row.autoLaunch" type="success" size="small" effect="plain">
+              开
+            </el-tag>
             <span v-else style="color: var(--el-text-color-placeholder)">关</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" :width="isMobile ? 220 : 340" :fixed="isMobile ? false : 'right'">
+        <el-table-column
+          label="操作"
+          :width="isMobile ? 220 : 340"
+          :fixed="isMobile ? false : 'right'"
+        >
           <template #default="scope">
-            <el-button size="small" type="success" plain @click.stop="onDownloadUrlClick(scope.row)">下载地址</el-button>
-            <el-button size="small" type="primary" plain @click.stop="onReissueClick(scope.row)">续期</el-button>
+            <el-button
+              size="small"
+              type="success"
+              plain
+              @click.stop="onDownloadUrlClick(scope.row)"
+            >
+              下载地址
+            </el-button>
+            <el-button size="small" type="primary" plain @click.stop="onReissueClick(scope.row)">
+              续期
+            </el-button>
             <el-button size="small" @click.stop="onEditClick(scope.row)">编辑</el-button>
-            <el-button size="small" class="delete" @click.stop="onDeleteClick(scope.row)">删除</el-button>
+            <el-button size="small" class="delete" @click.stop="onDeleteClick(scope.row)">
+              删除
+            </el-button>
           </template>
         </el-table-column>
         <template #empty>
@@ -120,11 +194,19 @@
         </el-form-item>
         <el-form-item label="开机自启">
           <el-switch v-model="form.autoLaunch"></el-switch>
-          <div class="form-tip">打开后，manager 启动时会为这个 key 自动拉起它绑定的浏览器；关闭则不拉起。</div>
+          <div class="form-tip">
+            打开后，manager 启动时会为这个 key 自动拉起它绑定的浏览器；关闭则不拉起。
+          </div>
         </el-form-item>
         <el-form-item label="连接地址" prop="cdpHttp">
-          <el-input v-model="form.cdpHttp" placeholder="如 http://192.168.1.10:10102，留空则按访问地址自动推断"></el-input>
-          <div class="form-tip">写进下载脚本的 MCP/CDP 连接地址。外部使用方与 manager 不在同一网络时填写其可达地址；留空则下载时按访问域名推断。</div>
+          <el-input
+            v-model="form.cdpHttp"
+            placeholder="如 http://192.168.1.10:10102，留空则按访问地址自动推断"
+          ></el-input>
+          <div class="form-tip">
+            写进下载脚本的 MCP/CDP 连接地址。外部使用方与 manager
+            不在同一网络时填写其可达地址；留空则下载时按访问域名推断。
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -144,7 +226,8 @@
     >
       <div class="url-dialog-body" v-loading="urlLoading">
         <el-alert type="info" :closable="false" show-icon class="url-alert">
-          地址内含短期票据（非长期 key），到期或 manager 重启后失效，需重新获取。复制即用，等同于一条 curl 下载地址。
+          地址内含短期票据（非长期 key），到期或 manager
+          重启后失效，需重新获取。复制即用，等同于一条 curl 下载地址。
         </el-alert>
         <div class="url-label">完整下载地址</div>
         <el-input v-model="downloadURL" readonly type="textarea" :rows="3" resize="none"></el-input>
@@ -165,9 +248,18 @@ import { ref, reactive, computed, watch, nextTick, onMounted } from 'vue'
 import { Plus } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElLoading, ElDialog } from 'element-plus'
 import {
-  getMCPKeys, addMCPKey, updateMCPKey, deleteMCPKey, reissueMCPKeyTicket, getMCPKeyDownloadURL,
-  getMCPDefaultCDPHTTP, setMCPDefaultCDPHTTP, getMCPTicketTTL, setMCPTicketTTL,
-  getMapServices, setMapServices
+  getMCPKeys,
+  addMCPKey,
+  updateMCPKey,
+  deleteMCPKey,
+  reissueMCPKeyTicket,
+  getMCPKeyDownloadURL,
+  getMCPDefaultCDPHTTP,
+  setMCPDefaultCDPHTTP,
+  getMCPTicketTTL,
+  setMCPTicketTTL,
+  getMapServices,
+  setMapServices
 } from '@/api'
 import { useBreakpoint } from '@/utils/useBreakpoint'
 
@@ -216,9 +308,14 @@ const ttlEnvShadowed = ref(false)
 const ticketEffective = ref('')
 const ttlSource = ref('')
 const ticketTTLLoading = ref(false)
-const ttlSourceText = computed(() => ({
-  backend: '后台设置', env: '环境变量', default: '默认值'
-}[ttlSource.value] || '默认'))
+const ttlSourceText = computed(
+  () =>
+    ({
+      backend: '后台设置',
+      env: '环境变量',
+      default: '默认值'
+    })[ttlSource.value] || '默认'
+)
 
 const mapTileURL = ref('')
 const mapGeocodeURL = ref('')
@@ -370,7 +467,15 @@ const fetchList = async () => {
 }
 
 const onAddClick = () => {
-  Object.assign(form, { _id: undefined, key: '', groupName: '', name: '', slug: '', cdpHttp: '', autoLaunch: false })
+  Object.assign(form, {
+    _id: undefined,
+    key: '',
+    groupName: '',
+    name: '',
+    slug: '',
+    cdpHttp: '',
+    autoLaunch: false
+  })
   formDialog.value = true
   nextTick(() => {
     formRef.value && formRef.value.clearValidate()
@@ -546,7 +651,8 @@ const onDeleteClick = (row) => {
     font-size: 12px;
     line-height: 1.5;
   }
-  .ttl-row, .map-row {
+  .ttl-row,
+  .map-row {
     margin-top: 14px;
     padding-top: 14px;
     border-top: 1px solid var(--el-border-color-lighter);

@@ -118,16 +118,20 @@
           </div>
           <div class="card-meta">
             <div v-if="row.proxyName" class="meta-line">
-              <span class="meta-k">代理</span><span class="meta-v">{{ row.proxyName }}</span>
+              <span class="meta-k">代理</span>
+              <span class="meta-v">{{ row.proxyName }}</span>
             </div>
             <div v-if="row.ip" class="meta-line">
-              <span class="meta-k">IP</span><span class="meta-v">{{ row.ip }}</span>
+              <span class="meta-k">IP</span>
+              <span class="meta-v">{{ row.ip }}</span>
             </div>
             <div v-if="row.lang" class="meta-line">
-              <span class="meta-k">语言</span><span class="meta-v">{{ row.lang }}</span>
+              <span class="meta-k">语言</span>
+              <span class="meta-v">{{ row.lang }}</span>
             </div>
             <div v-if="row.timezone" class="meta-line">
-              <span class="meta-k">时区</span><span class="meta-v">{{ row.timezone }}</span>
+              <span class="meta-k">时区</span>
+              <span class="meta-v">{{ row.timezone }}</span>
             </div>
           </div>
           <div class="card-actions">
@@ -149,7 +153,8 @@
               :disabled="runningSet.has(row._id)"
               @click="onCookieImport(row)"
             >
-              <el-icon><Upload /></el-icon> 导入 Cookie
+              <el-icon><Upload /></el-icon>
+              导入 Cookie
             </el-button>
             <el-button
               text
@@ -157,15 +162,12 @@
               :disabled="runningSet.has(row._id)"
               @click="onCookieExport(row)"
             >
-              <el-icon><Download /></el-icon> 导出 Cookie
+              <el-icon><Download /></el-icon>
+              导出 Cookie
             </el-button>
-            <el-button
-              v-if="row.location"
-              text
-              size="small"
-              @click="viewMapLocation(row.location)"
-            >
-              <el-icon><Location /></el-icon> 定位
+            <el-button v-if="row.location" text size="small" @click="viewMapLocation(row.location)">
+              <el-icon><Location /></el-icon>
+              定位
             </el-button>
           </div>
         </div>
