@@ -34,9 +34,7 @@ const allTabs = [
   { key: 'mine', label: '我的', icon: User }
 ]
 
-const tabs = computed(() =>
-  allTabs.filter((t) => t.key !== 'mine' || features.key)
-)
+const tabs = computed(() => allTabs.filter((t) => t.key !== 'mine' || features.key))
 </script>
 
 <style lang="scss" scoped>

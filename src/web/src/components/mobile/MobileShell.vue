@@ -44,9 +44,13 @@ const active = ref('config')
 const groupRef = ref(null)
 
 // Windows 版没有「我的」页签，若开关关闭时正停在该页，切回配置页。
-watch(features, (f) => {
-  if (!f.key && active.value === 'mine') active.value = 'config'
-}, { immediate: true })
+watch(
+  features,
+  (f) => {
+    if (!f.key && active.value === 'mine') active.value = 'config'
+  },
+  { immediate: true }
+)
 
 const currentTitle = computed(() => {
   switch (active.value) {

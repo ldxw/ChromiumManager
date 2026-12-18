@@ -491,12 +491,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog
-      v-model="startupDialog"
-      title="标签页启动设置"
-      width="560"
-      class="responsive-dialog"
-    >
+    <el-dialog v-model="startupDialog" title="标签页启动设置" width="560" class="responsive-dialog">
       <div class="startup-hint">设置本设备启动时打开哪些页面，与浏览器「启动时」设置一致。</div>
       <el-radio-group v-model="startupForm.mode" class="startup-modes">
         <el-radio value="newtab">新标签页</el-radio>
