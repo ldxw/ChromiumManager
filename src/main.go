@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -42,13 +41,12 @@ var (
 	shutdownOnce sync.Once
 )
 
-// defaultDataDir returns the default data directory. On Windows it lives under
-// the user's config dir so the packaged build needs no writable CWD.
+// defaultDataDir keeps the app portable: data lives in a "data" folder next to
+// the running executable on every platform, so deleting the folder removes all
+// state. DATA_DIR still overrides this when set (Docker etc.).
 func defaultDataDir() string {
-	if runtime.GOOS == "windows" {
-		if dir, err := os.UserConfigDir(); err == nil {
-			return filepath.Join(dir, "ChromiumManager")
-		}
+	if exe, err := os.Executable(); err == nil {
+		return filepath.Join(filepath.Dir(exe), "data")
 	}
 	return "data"
 }
@@ -342,6 +340,13 @@ func startServer() {
 		mux.HandleFunc("POST /init_mcp_enckey", initMCPEncKey)
 		mux.HandleFunc("POST /rebuild_mcp_enckey", rebuildMCPEncKey)
 	}
+	// 可选数据面（sing-box/Xray）：加密协议代理的本地中继。始终注册，不受 features 门控。
+	mux.HandleFunc("GET /get_dataplane", getDataplane)
+	mux.HandleFunc("POST /install_dataplane", installDataplane)
+	mux.HandleFunc("POST /uninstall_dataplane", uninstallDataplane)
+	mux.HandleFunc("GET /get_dataplane_download", getDataplaneDownload)
+	mux.HandleFunc("POST /set_dataplane_download", setDataplaneDownload)
+
 	// 地图服务（瓦片/地理编码）可配置化：支持自建端点或关闭地理编码，阻断位置与语言指纹第三方外发
 	mux.HandleFunc("GET /get_map_services", getMapServices)
 	mux.HandleFunc("POST /set_map_services", setMapServices)

@@ -324,18 +324,30 @@ func relayBoth(a, b net.Conn) {
 }
 
 // proxyScheme 返回代理地址的 scheme，缺省按 http 处理（与历史行为一致）。
+// 实现收敛到 proxyurl.go 的 proxySchemeOf，避免两处规则漂移。
 func proxyScheme(raw string) string {
-	if i := strings.Index(raw, "://"); i > 0 {
-		return strings.ToLower(raw[:i])
-	}
-	return "http"
+	return proxySchemeOf(raw)
 }
+
+// errProxyNeedsDataPlane 标记"协议需外部数据面"的错误，调用方据此短路终止启动，
+// 不能以降级直连的方式继续（更不能把节点 URL 塞进 --proxy-server）。
+var errProxyNeedsDataPlane = errors.New("需要安装 sing-box 数据面后才能使用")
 
 // buildProxyLaunchArgs 把代理地址拆成 Chromium 能接受的形式，返回 --proxy-server
 // 的取值、需要额外追加的启动参数，以及随实例退出调用的 cleanup。
 // 无凭据时代码路径与以前完全一致：原样返回、无额外参数。
 func buildProxyLaunchArgs(raw string, seed int32) (proxyArg string, extra []string, cleanup func(), err error) {
 	raw = strings.TrimSpace(raw)
+	// 加密协议要先把节点转成 http 入口才能交给 Chromium（--proxy-server 不认这些
+	// scheme）。数据面中继启动失败（未装二进制/配置错/端口异常）时用哨兵错误包装，
+	// 让调用方明确失败、不降级成直连、更不能把节点 URL 塞进 --proxy-server。
+	if needsDataPlane(proxySchemeOf(raw)) {
+		proxyArg, cleanup, rerr := startDataPlaneRelay(raw, seed)
+		if rerr != nil {
+			return raw, nil, nil, fmt.Errorf("代理协议 %s 数据面中继启动失败：%v %w", proxySchemeOf(raw), rerr, errProxyNeedsDataPlane)
+		}
+		return proxyArg, nil, cleanup, nil
+	}
 	clean, user, pass, hasAuth := splitProxyCredentials(raw)
 	if !hasAuth {
 		return raw, nil, nil, nil

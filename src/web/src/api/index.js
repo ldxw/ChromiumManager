@@ -191,3 +191,25 @@ export const reissueMCPKeyTicket = async (id) => {
   }
   return { blob: await res.blob(), filename }
 }
+
+// 可选数据面（sing-box/Xray）：加密协议代理的本地中继二进制管理
+export const getDataplane = () => {
+  return request.get(`/get_dataplane`)
+}
+
+export const installDataplane = (data) => {
+  return request.post(`/install_dataplane`, data)
+}
+
+export const uninstallDataplane = (data) => {
+  return request.post(`/uninstall_dataplane`, data)
+}
+
+// 数据面二进制下载源：内置镜像轮换 + 自定义镜像前缀 / HTTP(SOCKS5) 代理
+export const getDataplaneDownload = () => {
+  return request.get(`/get_dataplane_download`)
+}
+
+export const setDataplaneDownload = (data) => {
+  return request.post(`/set_dataplane_download`, data)
+}

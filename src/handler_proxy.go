@@ -101,6 +101,7 @@ func getProxies(w http.ResponseWriter, r *http.Request) {
 			var rawID int64
 			if err := rows.Scan(&rawID, &p.Name, &p.URL, &p.Timezone, &p.Lang, &p.IP, &p.Location, &p.CreatedAt, &p.UpdatedAt); err == nil {
 				p.ID = encodeID(rawID)
+				p.URL = maskProxyURL(p.URL)
 				list = append(list, p)
 			}
 		}
@@ -173,6 +174,7 @@ func getProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.ID = encodeID(rawID)
+	p.URL = maskProxyURL(p.URL)
 	writeJSON(w, Response[any]{Code: 200, Message: "success", Data: p})
 }
 
@@ -180,6 +182,15 @@ func addProxy(w http.ResponseWriter, r *http.Request) {
 	var p Proxy
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 		writeJSON(w, Response[any]{Code: 400, Message: "invalid request body"})
+		return
+	}
+	if err := validateProxyURL(p.URL); err != nil {
+		writeJSON(w, Response[any]{Code: 400, Message: err.Error()})
+		return
+	}
+	// 装了对应数据面二进制时用真实 check 验证配置，未装只做语法校验。
+	if err := validateProxyDataPlane(p.URL); err != nil {
+		writeJSON(w, Response[any]{Code: 400, Message: err.Error()})
 		return
 	}
 	p.CreatedAt = time.Now().UnixMilli()
@@ -198,8 +209,9 @@ func addProxy(w http.ResponseWriter, r *http.Request) {
 	rowID, _ := res.LastInsertId()
 	p.ID = encodeID(rowID)
 
-	// Fetch location info
-	if p.Lang == "" && p.Timezone == "" && p.Location == "" {
+	// Fetch location info: 加密协议没有可解析的明文 host，探测必失败且卡满 10s 超时；
+	// 数据面未接入前也测不了出口 IP，直接跳过。
+	if p.Lang == "" && p.Timezone == "" && p.Location == "" && !needsDataPlane(proxySchemeOf(p.URL)) {
 		if tz, lang, ip, loc := fetchLocationInfo(rowID); tz != "" {
 			p.Timezone = tz
 			p.Lang = lang
@@ -222,9 +234,30 @@ func updateProxy(w http.ResponseWriter, r *http.Request) {
 	p.UpdatedAt = time.Now().UnixMilli()
 
 	rawID := decodeID(p.ID)
+	if rawID <= 0 {
+		writeJSON(w, Response[any]{Code: 400, Message: "id 无效"})
+		return
+	}
 
-	// Fetch location info
-	if p.Lang == "" && p.Timezone == "" && p.Location == "" {
+	// 编辑接口回显的是脱敏 URL，合并时把未修改的凭据（***）从库里的真实值回填，
+	// 避免用户只改名/改主机时把 *** 当成真密码写回去。
+	var storedURL string
+	if err := db.QueryRow("SELECT url FROM proxies WHERE id=?", rawID).Scan(&storedURL); err != nil {
+		writeJSON(w, Response[any]{Code: 404, Message: "代理不存在"})
+		return
+	}
+	p.URL = mergeProxyURL(storedURL, p.URL)
+	if err := validateProxyURL(p.URL); err != nil {
+		writeJSON(w, Response[any]{Code: 400, Message: err.Error()})
+		return
+	}
+	if err := validateProxyDataPlane(p.URL); err != nil {
+		writeJSON(w, Response[any]{Code: 400, Message: err.Error()})
+		return
+	}
+
+	// Fetch location info: 加密协议没有可解析的明文 host，探测必失败且卡满 10s 超时。
+	if p.Lang == "" && p.Timezone == "" && p.Location == "" && !needsDataPlane(proxySchemeOf(p.URL)) {
 		if tz, lang, ip, loc := fetchLocationInfo(rawID); tz != "" {
 			p.Timezone = tz
 			p.Lang = lang

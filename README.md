@@ -206,7 +206,7 @@ Windows 版是纯本机配置管理器：管理界面默认免密，且不含 MC
 | `CUSTOM_USER` | `abc` | Web 界面 Basic Auth 用户名，仅定义了 `PASSWORD` 时生效 |
 | `PASSWORD` | 未定义 | Web 界面 Basic Auth 密码。**只要定义就会启用鉴权（即使值为空）**，要关闭就别传这个变量；App 层另有兜底：未设时自动生成随机密码并打日志 |
 | `TITLE` | `ChromiumManager` | 浏览器内界面的应用名（web app manifest 的 `name` / `short_name`） |
-| `DATA_DIR` | `/config/data` | 数据目录：`data.db`、`profiles/`、`screenshots/` 和加密主密钥 `mcp-enc.key` 及其 `.bak` 备份都在下面。直接跑二进制时默认是当前目录的 `data` |
+| `DATA_DIR` | `/config/data` | 数据目录：`data.db`、`profiles/`、`screenshots/`、下载的代理二进制 `bin/` 和加密主密钥 `mcp-enc.key` 及其 `.bak` 备份都在下面。直接跑二进制时默认是**可执行文件所在目录旁的 `data/`**（ portable 化，删该文件夹即清空所有状态）；设了 `DATA_DIR` 环境变量则以其为准 |
 | `NO_DECOR` | `1` | `1` 去掉窗口边框与标题栏，界面铺满整个桌面，看起来像一个独立应用。判据是变量**是否定义**，传空值同样生效；改成不设值即可恢复带标题栏的窗口模式 |
 | `SELKIES_MANUAL_WIDTH` | `1920` | 远程桌面的固定宽度，和 `SELKIES_MANUAL_HEIGHT` 一起锁定流分辨率 |
 | `SELKIES_MANUAL_HEIGHT` | `1080` | 远程桌面的固定高度。两个值必须一起改，只设一个时服务端会用 `1024` / `768` 补另一个 |
@@ -703,6 +703,33 @@ SOCKS5 中继随实例启动、随实例退出关闭，端口是随机分配的�
 
 > 检测结果里的 IPv6 地址只是代理出口的真实地址，与能不能打开网页无关；
 > 容器只有 IPv4 也不影响代理转发。
+
+#### 加密协议代理（ss / vmess / vless / trojan / hysteria2 / hy2 / tuic）
+
+这些协议 Chromium 原生不认，需要在本机起一个数据面，把节点转成 `127.0.0.1` 上的普通
+HTTP 入口再交给浏览器。数据面二进制默认不随镜像和 Windows 免安装版分发，按需在
+「代理管理」弹窗底部的「数据面」区块一键下载并安装到 `DATA_DIR/bin/`：
+
+| 引擎 | 覆盖协议 | 说明 |
+| --- | --- | --- |
+| sing-box | ss / vmess / vless / trojan / hy2 / tuic 常规场景 | 默认引擎 |
+| Xray-core | VLESS encryption / xhttp / Reality 等 | 需要 Xray 专属特性时自动切换 |
+
+- 一键安装默认取 GitHub 最新版，也可在输入框里指定版本（sing-box 如 `1.14.4`，Xray 如
+  `26.11.9`）；已装二进制会显示版本和路径，可卸载。
+- **下载源**：默认依次尝试直连和几个内置 GitHub Release 镜像，哪个先通用哪个。数据面区块
+  底部可填「自定义镜像前缀」（填了只走这一个，形如 `https://ghproxy.net/`），以及「下载代理」
+  （`http://127.0.0.1:7890` 或 `socks5://127.0.0.1:1080`，可带账密），查版本与下载都走它。
+  两者留空即恢复默认。镜像前缀是把完整 Release 地址拼在后面，需支持 ghproxy 那种前缀形式。
+- 也可用 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量，或 `SINGBOX_BIN` / `XRAY_BIN` 指向已有可执行文件。
+- 未安装数据面时，加密协议节点可以保存（只做格式校验），但启动会明确报错
+  「需要安装 sing-box 数据面后才能使用」，不会静默失败或直连泄露真实 IP。
+- 安装后保存节点会先用数据面真实校验配置，配置错误会在保存时直接返回原因。
+- 中继随实例启动、随实例退出关闭，端口随机且只监听 `127.0.0.1`。
+
+> sing-box 与 Xray-core 均为 GPL-3.0 开源项目，作为独立可执行文件按需下载，
+> 不静态链接、不进入默认镜像或 Windows 安装/免安装产物。项目源码：
+> `github.com/SagerNet/sing-box`、`github.com/XTLS/Xray-core`。
 
 ### Cookie 管理
 

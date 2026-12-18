@@ -321,7 +321,13 @@ func launchProfileByID(idStr string) error {
 		// Chromium 不认 --proxy-server 里的 userinfo，HTTP 与 SOCKS5 都要单独处理，
 		// 见 buildProxyLaunchArgs。
 		arg, extra, cleanup, err := buildProxyLaunchArgs(proxy.URL, p.Fingerprint.Seed)
+		if errors.Is(err, errProxyNeedsDataPlane) {
+			// 数据面协议缺二进制：明确失败，不能降级成直连、更不能把节点 URL 塞进
+			// --proxy-server（会 ERR_NO_SUPPORTED_PROXIES 静默失败）。
+			return err
+		}
 		if err != nil {
+			// 其它准备失败（如 MV3 扩展写盘失败）沿用旧的降级直连行为。
 			log.Printf("[Chrome] 代理带认证但准备失败（profile %s）：%v", p.Name, err)
 		}
 		proxyCleanup = cleanup
