@@ -119,22 +119,48 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: gh release upload "$TAG" manager-* --repo "$GITHUB_REPOSITORY" --clobber
 
-  # 把同一 Release 里的 manager-windows-*.exe 与官方无指纹 Chromium zip 组装成
+  # 把官方无指纹 Chromium zip 与现场编译的 manager-windows-*.exe 组装成
   # 解压即用的绿色包：x64 / arm64 各一个，上传回该 Release。指纹由 manager 运行时
-  # 经 CDP 注入，故用官方无指纹内核即可。tag 触发（release job 已上传二进制）或手动
-  # 勾选 build_windows 时运行；手动触发时 release job 被跳过，故用 always() 放行，
-  # 但 tag 触发仍要求 release 成功。
+  # 经 CDP 注入，故用官方无指纹内核即可。tag 触发或手动勾选 build_windows 时运行。
+  # 本 job 自行编译 manager Windows 二进制（含前端 go:embed），不依赖 build/release
+  # job——那两个只在 tag 触发时跑，手动触发会被跳过，Release 里没有 manager exe。
   package-windows:
     name: 组装 Windows 绿色版
-    needs: release
     if: |
-      always() &&
-      (github.ref_type == 'tag' || inputs.build_windows == true) &&
-      (github.ref_type != 'tag' || needs.release.result == 'success')
+      github.ref_type == 'tag' || inputs.build_windows == true
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - name: 检出仓库
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: src/go.mod
+          cache: false
+      - name: Build frontend
+        working-directory: src/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+      - name: Build manager Windows binaries
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.20.3
+          args: build --clean --parallelism 4
+      - name: 收集 manager Windows 二进制
+        run: |
+          mkdir -p "$RUNNER_TEMP/manager"
+          cp dist/*/manager-windows-amd64.exe dist/*/manager-windows-arm64.exe "$RUNNER_TEMP/manager/"
+          ls -lh "$RUNNER_TEMP/manager"/
       - name: 解析 Release 标签
         id: win-prep
         env:
@@ -161,30 +187,23 @@ jobs:
           fi
           echo "release_tag=${tag}" >> "$GITHUB_OUTPUT"
 
-      - name: 下载 manager 与 Chromium 二进制
+      - name: 下载官方 Chromium 二进制
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.win-prep.outputs.release_tag }}
         shell: bash
         run: |
           set -Eeuo pipefail
-          mkdir -p "$RUNNER_TEMP/pkg" "$RUNNER_TEMP/chromium"
+          mkdir -p "$RUNNER_TEMP/chromium"
           cd "$RUNNER_TEMP/chromium"
 
-          echo "从 Release ${TAG} 下载二进制"
+          echo "从 Release ${TAG} 下载官方无指纹 Chromium zip"
           gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" \
-            --pattern 'manager-windows-*.exe' \
             --pattern 'ungoogled-chromium_*_windows_x64.zip' \
             --pattern 'ungoogled-chromium_*_windows_arm64.zip' \
             --dir .
 
           shopt -s nullglob
-          managers=(manager-windows-*.exe)
-          if [ "${#managers[@]}" -eq 0 ]; then
-            echo "Release 中没有 manager-windows-*.exe" >&2; exit 1
-          fi
-          ls -lh "${managers[@]}"
-
           for arch in x64 arm64; do
             zips=(ungoogled-chromium_*_windows_${arch}.zip)
             if [ "${#zips[@]}" -ne 1 ] || [ ! -f "${zips[0]}" ]; then
@@ -200,7 +219,9 @@ jobs:
         run: |
           set -Eeuo pipefail
           base="$RUNNER_TEMP/chromium"
+          mgr_dir="$RUNNER_TEMP/manager"
           out="$RUNNER_TEMP/pkg"
+          mkdir -p "${out}"
           cd "$base"
 
           for arch in x64 arm64; do
@@ -226,7 +247,7 @@ jobs:
             [ -f "${stage}/bin/chromium/chrome.exe" ] || {
               echo "${arch} 包解包后缺少 bin/chromium/chrome.exe" >&2; exit 1
             }
-            cp "${base}/${mgr}" "${stage}/ChromiumManager.exe"
+            cp "${mgr_dir}/${mgr}" "${stage}/ChromiumManager.exe"
 
             final="${out}/ChromiumManager-${TAG}-windows-${arch}.zip"
             rm -f "${final}"
