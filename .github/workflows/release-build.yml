@@ -251,7 +251,9 @@ jobs:
             }
             cp "${mgr_dir}/${mgr}" "${stage}/ChromiumManager.exe"
 
-            final="${out}/ChromiumManager-${TAG}-windows-${arch}-免安装版.zip"
+            # 用 ASCII 的 portable 作免安装标志：中文文件名在 Release 上传环节会被剥离
+            # （实测变成悬空的 '-'），ASCII 后缀稳定可复现；中文说明放在 README。
+            final="${out}/ChromiumManager-${TAG}-windows-${arch}-portable.zip"
             rm -f "${final}"
             ( cd "${stage}" && zip -q -r -9 "${final}" . )
             echo "生成 ${final}（$(du -h "${final}" | cut -f1)）"
@@ -259,14 +261,21 @@ jobs:
           done
 
           # clobber 只覆盖同名资产；改名后旧命名的 zip 会残留，先删再传避免新旧并存。
-          # 仅匹配不带「免安装版」后缀的旧名，新命名不会命中。
+          # 删除所有 Windows 包里不带 -portable 后缀的旧名（含曾出现的悬空 '-' 残留），
+          # 新命名以 -portable.zip 结尾，不会命中。
           echo "清理旧命名的 Windows 包"
           gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
             --jq '.assets[].name' | while IFS= read -r asset; do
             case "${asset}" in
-              ChromiumManager-*-windows-x64.zip|ChromiumManager-*-windows-arm64.zip)
-                echo "删除旧附件 ${asset}"
-                gh release delete-asset "${TAG}" "${asset}" --repo "${GITHUB_REPOSITORY}" -y
+              ChromiumManager-*-windows-*.zip)
+                case "${asset}" in
+                  *-portable.zip) ;;
+                  *)
+                    echo "删除旧附件 ${asset}"
+                    gh release delete-asset "${TAG}" "${asset}" \
+                      --repo "${GITHUB_REPOSITORY}" -y
+                    ;;
+                esac
                 ;;
             esac
           done
@@ -274,6 +283,19 @@ jobs:
           echo "上传免安装版到 Release ${TAG}"
           gh release upload "${TAG}" "${out}"/*.zip \
             --repo "${GITHUB_REPOSITORY}" --clobber
+
+          # 上传后读回校验，名字对不上直接 fail 并打印真实资产名，避免再静默出错。
+          echo "校验 Release 资产名"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
+            --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"
+          for arch in x64 arm64; do
+            expected="ChromiumManager-${TAG}-windows-${arch}-portable.zip"
+            grep -Fxq "${expected}" "$RUNNER_TEMP/assets.txt" || {
+              echo "上传后未找到资产 ${expected}，实际资产如下：" >&2
+              cat "$RUNNER_TEMP/assets.txt" >&2
+              exit 1
+            }
+          done
 
   docker:
     name: 构建并推送镜像
