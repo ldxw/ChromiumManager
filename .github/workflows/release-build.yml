@@ -11,37 +11,37 @@ on:
   workflow_dispatch:
     inputs:
       build_docker:
-        description: '构建并推送 Docker 镜像（默认勾选；取消后只做下面勾选的产物）'
+        description: '构建 Docker 镜像'
         required: false
         type: boolean
         default: true
       build_windows:
-        description: '组装 Windows 绿色版（x64/arm64；从 Release 取 manager 与 Chromium 二进制，需已存在）'
+        description: '组装 Windows 绿色版'
         required: false
         type: boolean
         default: false
       release_tag:
-        description: '二进制来源的 Release 标签，留空则自动使用最新正式 Release'
+        description: 'Release 标签，留空取最新'
         required: false
         type: string
         default: ''
       image_tag:
-        description: '镜像标签（不含 -mcp-key-settings 后缀），留空则跟随 Release 标签'
+        description: '镜像标签，留空跟随 Release'
         required: false
         type: string
         default: ''
       push_ghcr:
-        description: '推送到 GHCR（默认勾选；取消后只推其余勾选的目标）'
+        description: '推送 GHCR'
         required: false
         type: boolean
         default: true
       push_aliyun:
-        description: '同时推送到阿里云镜像仓库（需要配置 ALIYUN_* secrets）'
+        description: '推送阿里云'
         required: false
         type: boolean
         default: false
       push_dockerhub:
-        description: '同时推送到 Docker Hub（需要配置 DOCKERHUB_* secrets）'
+        description: '推送 Docker Hub'
         required: false
         type: boolean
         default: false
