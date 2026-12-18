@@ -32,11 +32,13 @@ services:
       - LC_ALL=zh_CN.UTF-8
 
       # ---------- Web 界面 Basic Auth ----------
-      # 是否启用 Web 界面 Basic Auth 只由 PASSWORD 决定：留空表示不校验；
-      # 非空时才生成 htpasswd 并打开 auth_basic，用户名取 CUSTOM_USER（为空则用 abc）。
+      # 是否启用 Web 界面 Basic Auth 只由 PASSWORD 决定。基础镜像按
+      # 「变量是否定义」判断：只要这一行存在（哪怕值为空）就会用该值生成 htpasswd
+      # 并打开 auth_basic。要关闭鉴权必须整行删除/注释，不能留成 `KEY=` 空值。
+      # 开启时用户名取 CUSTOM_USER（未定义则用 abc）。
       # MCP 的 /mcp 端点不走 Basic Auth，用 MCP_TOKEN 或后台 key 的 Bearer。
-      - CUSTOM_USER=
-      - PASSWORD=
+      # - CUSTOM_USER=abc
+      # - PASSWORD=CHANGE_ME
 
       # ---------- MCP ----------
       # key 在后台「Key 管理」页添加，AES-GCM 加密入库。加密主密钥首次在后台

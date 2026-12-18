@@ -21,10 +21,24 @@ import (
 //
 // PASSWORD 未设时不再免密：生成随机密码打到启动日志，用它鉴权。要固定密码就
 // 显式设 PASSWORD。这样默认部署也不会留下无鉴权的管理接口。
+//
+// CM_LOCAL_TOKEN 是容器内专用的一次性令牌：桌面内嵌浏览器用它换取 HttpOnly cookie，
+// 之后自动通过本层校验，免去在桌面里再输一次与 nginx 相同的密码。令牌只经容器环境变量
+// 传给 manager、经 --app URL 传给内嵌浏览器，公网穿透拿不到，仍需下面的 Basic Auth。
 
-var adminUIPassword string
+const (
+	localTokenEnv    = "CM_LOCAL_TOKEN"
+	localTokenQuery  = "__cm_local"
+	localTokenCookie = "cm_local_auth"
+)
+
+var (
+	adminUIPassword  string
+	localAccessToken string
+)
 
 func init() {
+	localAccessToken = os.Getenv(localTokenEnv)
 	adminUIPassword = os.Getenv("PASSWORD")
 	if adminUIPassword != "" {
 		return
@@ -63,6 +77,23 @@ func isAdminPublicPath(p string) bool {
 	return false
 }
 
+// exchangeLocalToken 用 query 里的令牌换取 HttpOnly cookie，然后 302 到一个不带令牌的干净 URL。
+// cookie 限定在当前主机、SameSite=Strict，不会被 js 读取，也不会发到别的站点。
+func exchangeLocalToken(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     localTokenCookie,
+		Value:    localAccessToken,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	clean := *r.URL
+	q := clean.Query()
+	q.Del(localTokenQuery)
+	clean.RawQuery = q.Encode()
+	http.Redirect(w, r, clean.RequestURI(), http.StatusFound)
+}
+
 func adminAuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isAdminPublicPath(r.URL.Path) {
@@ -72,6 +103,20 @@ func adminAuthMiddleware(next http.Handler) http.Handler {
 		deny := func() {
 			w.Header().Set("WWW-Authenticate", `Basic realm="ChromiumManager", charset="UTF-8"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}
+		// 容器内本地凭据：query 令牌换取 HttpOnly cookie 后 302 到干净 URL；cookie 直接放行。
+		// 令牌为空（未配置）时整段跳过，行为与改动前完全一致。
+		if localAccessToken != "" {
+			qToken := r.URL.Query().Get(localTokenQuery)
+			if subtle.ConstantTimeCompare([]byte(qToken), []byte(localAccessToken)) == 1 {
+				exchangeLocalToken(w, r)
+				return
+			}
+			if c, err := r.Cookie(localTokenCookie); err == nil &&
+				subtle.ConstantTimeCompare([]byte(c.Value), []byte(localAccessToken)) == 1 {
+				next.ServeHTTP(w, r)
+				return
+			}
 		}
 		// 随机密码生成失败时 adminUIPassword 为空，拒绝一切访问，避免空密码被当作有效凭据。
 		if adminUIPassword == "" {

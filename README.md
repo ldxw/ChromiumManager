@@ -84,9 +84,11 @@ services:
       - PGID=1000
       - TZ=Asia/Shanghai
       - LC_ALL=zh_CN.UTF-8
-      # Web 界面 Basic Auth：PASSWORD 留空即不校验；非空时用户名取 CUSTOM_USER（默认 abc）
-      - CUSTOM_USER=
-      - PASSWORD=
+      # Web 界面 Basic Auth：只要 PASSWORD 这一行存在（哪怕值为空），
+      # 基础镜像就会打开 auth_basic。要关闭鉴权必须整行删掉或注释，不能留空值。
+      # 开启时用户名取 CUSTOM_USER（默认 abc）。
+      # - CUSTOM_USER=abc
+      # - PASSWORD=CHANGE_ME
       # MCP：key 在后台「Key 管理」页添加，加密主密钥在「主密钥」页一键生成，
       # 落盘 ./config/data/mcp-enc.key 及 .bak 备份随卷持久化，启动自动读取；主文件
       # 误删会自动从备份恢复，无需配置环境变量。
@@ -139,8 +141,6 @@ docker run -d \
   -e PGID=$(id -g) \
   -e TZ=Asia/Shanghai \
   -e LC_ALL=zh_CN.UTF-8 \
-  -e CUSTOM_USER= \
-  -e PASSWORD= \
   -e MCP_ENABLE_DESTRUCTIVE=0 \
   -p 3001:3001 \
   -p 10102:10102 \
@@ -148,6 +148,10 @@ docker run -d \
   --restart unless-stopped \
   ghcr.io/ldxw/chromium-manager:159.0.8154.58-2-mcp-key-settings
 ```
+
+上面示例不启用 Web 界面 Basic Auth。要给 3001/3000 加登录校验，追加
+`-e CUSTOM_USER=abc -e PASSWORD=你的密码`；基础镜像按「变量是否定义」判断，
+所以只要传了 `PASSWORD`（哪怕留空）就会打开鉴权，要关闭就别传这个变量。
 
 首次打开 Web 界面，在「主密钥」页一键生成加密主密钥：落盘到 `-v ./config:/config`
 挂载卷里的 `config/data/mcp-enc.key` 及同名 `.bak` 备份（权限 0600），之后启动自动读取，
@@ -197,8 +201,8 @@ compose 文件时，换成目标宿主机 `id -u` / `id -g` 的实际数字。
 | `PGID` | `911` | 同上，对应宿主机的 `id -g`，桌面发行版上通常是 `1000` |
 | `TZ` | 空（走 UTC） | 容器时区，影响日志时间与浏览器里的本地时间，如 `Asia/Shanghai` |
 | `LC_ALL` | 空（`LANG=en_US.UTF-8`） | 容器 locale，会同步成桌面与 Chromium 的 `LANG` / `LANGUAGE`，镜像内置 `zh_CN.utf8` |
-| `CUSTOM_USER` | `abc` | Web 界面 Basic Auth 用户名，仅 `PASSWORD` 非空时生效 |
-| `PASSWORD` | 空 | Web 界面 Basic Auth 密码，**留空则不启用登录校验** |
+| `CUSTOM_USER` | `abc` | Web 界面 Basic Auth 用户名，仅定义了 `PASSWORD` 时生效 |
+| `PASSWORD` | 未定义 | Web 界面 Basic Auth 密码。**只要定义就会启用鉴权（即使值为空）**，要关闭就别传这个变量；App 层另有兜底：未设时自动生成随机密码并打日志 |
 | `TITLE` | `ChromiumManager` | 浏览器内界面的应用名（web app manifest 的 `name` / `short_name`） |
 | `DATA_DIR` | `/config/data` | 数据目录：`data.db`、`profiles/`、`screenshots/` 和加密主密钥 `mcp-enc.key` 及其 `.bak` 备份都在下面。直接跑二进制时默认是当前目录的 `data` |
 | `NO_DECOR` | `1` | `1` 去掉窗口边框与标题栏，界面铺满整个桌面，看起来像一个独立应用。判据是变量**是否定义**，传空值同样生效；改成不设值即可恢复带标题栏的窗口模式 |
@@ -585,13 +589,21 @@ sudo chown -R "$(id -u):$(id -g)" ./config
 
 | 变量 | 作用 |
 | --- | --- |
-| `PASSWORD` | Basic Auth 密码，**留空则不启用登录校验** |
-| `CUSTOM_USER` | Basic Auth 用户名，默认 `abc`，仅在 `PASSWORD` 非空时起作用 |
+| `PASSWORD` | Basic Auth 密码。**只要定义就启用鉴权，即使值为空**；要关闭就别传这个变量 |
+| `CUSTOM_USER` | Basic Auth 用户名，默认 `abc`，仅在定义了 `PASSWORD` 时起作用 |
 
-是否启用鉴权只由 `PASSWORD` 决定：`PASSWORD` 非空时，初始化脚本会生成
-`/etc/nginx/.htpasswd`（用户名取 `CUSTOM_USER`，为空则用 `abc`）并打开 nginx 配置里的
-`auth_basic`，浏览器访问 `https://<宿主机>:3001/` 时弹出登录框；`PASSWORD` 留空则整站
-不做校验，此时单独设置 `CUSTOM_USER` 不起任何作用。
+是否启用鉴权只由 `PASSWORD`「是否定义」决定，而不是值是否为空——基础镜像用
+`${VAR+x}` 判断：只要传了这个变量（哪怕 `-e PASSWORD=` 空值），初始化脚本就会用它的值
+生成 `/etc/nginx/.htpasswd`（用户名取 `CUSTOM_USER`，未定义则用 `abc`）并打开 nginx 配置里的
+`auth_basic`，浏览器访问 `https://<宿主机>:3001/` 时弹出登录框；**要关闭整站校验必须完全不传
+`PASSWORD`**，此时单独设置 `CUSTOM_USER` 不起任何作用。
+
+注意 `-e PASSWORD=` 这种写法不会关闭鉴权，反而会用空密码开鉴权，是最常见的坑。
+
+管理端口 `10101`（容器内 `127.0.0.1`，经 3001 反代或公网穿透访问）另有一层应用层鉴权，密码同样取
+`PASSWORD`：未设时 manager 自动生成随机密码并打到启动日志。桌面内嵌浏览器用容器内的
+一次性令牌换取 HttpOnly cookie 自动通过这层，无需再输一次密码；公网穿透侧拿不到令牌，仍需 Basic
+Auth。两层职责不同，桌面侧只输一次。
 
 `/mcp` 端点在 nginx 里单独 `auth_basic off;`，不使用这两个变量，只用 `MCP_TOKEN` 或
 后台 key 的 Bearer，详见「🤖 MCP 支持」。
