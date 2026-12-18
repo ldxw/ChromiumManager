@@ -45,17 +45,30 @@ func cdpAuthorized(r *http.Request) bool {
 	return ok
 }
 
-// cdpAuth 是 cdpAuthorized 的完整版，顺带返回命中的绑定（没有后台 key 时为 nil）。
-func cdpAuth(r *http.Request) (*mcpBinding, bool) {
-	// 先把 query 里的 token 搬进 Authorization，好让两套传输共用 mcpAuthorized。
-	// query token 可能是一次性票据（ws URL 里用的是短期票据），先解析回长期 key；
-	// 解析不到就当它是长期 key 原样用，这样票据与长期 key 都能过鉴权。
-	headerReq := r
+// cdpCredential 返回本次 CDP 请求用于鉴权的权威凭据（已把票据解析回长期 key）。
+//
+// 取值顺序必须与 mcpAuthorized 一致：header Bearer 优先，query token 次之。
+// 鉴权（cdpAuth）与 ws 票据签名（cdpRequestToken）都走这里，保证「通过鉴权的身份」
+// 和「签进票据带出去的身份」始终是同一个。否则 header 带 keyA、query 带 keyB 时，
+// 会用 keyA 通过鉴权却签出 keyB 的票据，重连时身份错配甚至打穿配置隔离。
+func cdpCredential(r *http.Request) string {
 	got := strings.TrimSpace(r.URL.Query().Get("token"))
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		got = strings.TrimSpace(h[len("Bearer "):])
+	}
+	// query token 可能是 ws URL 里的短期票据，解析回长期 key；解析不到当它是长期 key 原样用。
 	if resolved, _, ok := resolveTicket(got); ok {
 		got = resolved
 	}
-	if got != "" && !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+	return got
+}
+
+// cdpAuth 是 cdpAuthorized 的完整版，顺带返回命中的绑定（没有后台 key 时为 nil）。
+func cdpAuth(r *http.Request) (*mcpBinding, bool) {
+	got := cdpCredential(r)
+	// 用统一后的凭据构造 header，让 cdpAuth 与 cdpRequestToken 共用同一身份。
+	headerReq := r
+	if got != "" {
 		clone := r.Clone(r.Context())
 		clone.Header.Set("Authorization", "Bearer "+got)
 		headerReq = clone
@@ -293,18 +306,10 @@ func rewriteWSEntry(entry map[string]any, wsHost, profileID string, r *http.Requ
 	return true
 }
 
-// cdpRequestToken 取出本次请求携带的凭据（query 的 token 或 Bearer 头）。
-// 配了后台 key 时凭据是一个 key，同样要沿用到改写后的 ws 地址上，所以这里
-// 不再以 MCP_TOKEN 是否为空作为前提。
+// cdpRequestToken 取出本次请求鉴权所用的权威凭据，用于签 ws 票据。
+// 与 cdpAuth 共用 cdpCredential，避免「header 鉴权、query 签名」的身份错配。
 func cdpRequestToken(r *http.Request) string {
-	if tok := strings.TrimSpace(r.URL.Query().Get("token")); tok != "" {
-		return tok
-	}
-	const prefix = "Bearer "
-	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, prefix) {
-		return strings.TrimSpace(h[len(prefix):])
-	}
-	return ""
+	return cdpCredential(r)
 }
 
 // externalCDPHost 返回调用方眼里的 host[:port]。

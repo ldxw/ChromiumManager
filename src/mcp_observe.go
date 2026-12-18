@@ -155,6 +155,10 @@ func toolObserve(ctx context.Context, args json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 与其余浏览器工具一致：观察也占用租约，别人接管或人工接管时不得读取页面。
+	if err := checkLease(profileID, leaseOwner(ctx)); err != nil {
+		return nil, err
+	}
 	sess, err := getCDPSession(profileID)
 	if err != nil {
 		return nil, err

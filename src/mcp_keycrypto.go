@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // MCP key 落库加密：AES-GCM，随机 12 字节 nonce 前置，密文 base64 存储。
@@ -45,6 +46,24 @@ const (
 func defaultMCPEncKeyPath() string       { return filepath.Join(dataDir, defaultMCPEncKeyFile) }
 func defaultMCPEncKeyBackupPath() string { return filepath.Join(dataDir, defaultMCPEncKeyBackupFile) }
 
+// mcpKeyFileMu 串行化所有对主/备密钥文件的写操作：init、rebuild 的成对写入，
+// 以及读取路径上「主文件缺失时从备份回写」都走它，避免两处写入交叉后留下
+// new 主 / old 备的不一致状态。读操作（纯 os.ReadFile）不加锁，不影响加解密并发。
+var mcpKeyFileMu sync.Mutex
+
+// restoreMainFromBackup 在主文件仍缺失时，用备份内容原子回写主文件，返回是否回写成功。
+// 持锁 + double-check：若进来时主文件已被别的写入方（rebuild）补上，就不覆盖它。
+func restoreMainFromBackup(backup []byte) bool {
+	mcpKeyFileMu.Lock()
+	defer mcpKeyFileMu.Unlock()
+	if _, err := os.Stat(defaultMCPEncKeyPath()); err == nil {
+		return false // 主文件已存在（可能刚被 rebuild 写入），不覆盖
+	} else if !os.IsNotExist(err) {
+		return false
+	}
+	return writeMCPEncKeyFile(defaultMCPEncKeyPath(), backup) == nil
+}
+
 // loadMCPEncKey 返回 32 字节 AES 主密钥，保持原签名供所有加解密调用点使用。
 func loadMCPEncKey() ([]byte, error) {
 	key, _, err := loadMCPEncKeyDetailed()
@@ -73,6 +92,17 @@ func loadMCPEncKeyDetailed() (key []byte, source string, err error) {
 		b, e := os.ReadFile(defaultMCPEncKeyPath())
 		if e == nil {
 			raw = strings.TrimSpace(string(b))
+			// 主文件内容损坏（截断/乱码）时先用备份顶上：损坏内容若被
+			// deriveMCPKey 的 SHA-256 分支"洗白"成有效密钥，会出现 configured=true
+			// 却解不开任何旧密文、init 与 rebuild 又双双 409 的死锁。这里不回写
+			// 主文件（避免并发读取时的写竞态），仅在内存中采用备份值。
+			if _, ok := decodeGeneratedMCPKey(raw); !ok {
+				if bb, be := os.ReadFile(defaultMCPEncKeyBackupPath()); be == nil {
+					if cand := strings.TrimSpace(string(bb)); validGeneratedMCPKey(cand) {
+						raw, source = cand, mcpKeySrcBackup
+					}
+				}
+			}
 		} else if !os.IsNotExist(e) {
 			return nil, source, fmt.Errorf("读取默认主密钥文件失败：%w", e)
 		} else {
@@ -80,8 +110,9 @@ func loadMCPEncKeyDetailed() (key []byte, source string, err error) {
 			if bb, be := os.ReadFile(defaultMCPEncKeyBackupPath()); be == nil {
 				raw = strings.TrimSpace(string(bb))
 				source = mcpKeySrcBackup
-				// 顺手把备份恢复回主文件，后续读取仍走正常路径。
-				if we := writeMCPEncKeyFile(defaultMCPEncKeyPath(), []byte(strings.TrimSpace(string(bb))+"\n")); we == nil {
+				// 顺手把备份恢复回主文件，后续读取仍走正常路径。走带锁 + double-check
+				// 的辅助函数，避免与 rebuild 的成对写入交叉。
+				if restoreMainFromBackup([]byte(raw+"\n")) {
 					source = mcpKeySrcFile
 				}
 			} else if !os.IsNotExist(be) {
@@ -92,7 +123,32 @@ func loadMCPEncKeyDetailed() (key []byte, source string, err error) {
 	if raw == "" {
 		return nil, mcpKeySrcNone, errors.New("未配置主密钥")
 	}
+	// 后台生成的主文件/备份永远是规范 base64(32 字节)。强制校验格式，损坏即报
+	// loadErr，让 status 打开 canRebuild 入口——否则损坏内容被 SHA-256 当成有效
+	// 密钥，人会卡在「显示已配置、却解不开 key、init 和 rebuild 都被拒」的死角。
+	// 环境变量来源保留「任意内容 SHA-256 派生」的历史语义，不受此限制。
+	if source == mcpKeySrcFile || source == mcpKeySrcBackup {
+		dec, ok := decodeGeneratedMCPKey(raw)
+		if !ok {
+			return nil, source, errors.New("主密钥文件内容损坏（应为 base64 编码的 32 字节）：可从 .bak 备份恢复，或在后台强制重建")
+		}
+		return dec, source, nil
+	}
 	return deriveMCPKey([]byte(raw)), source, nil
+}
+
+// validGeneratedMCPKey / decodeGeneratedMCPKey 校验后台生成密钥文件的规范格式。
+func validGeneratedMCPKey(raw string) bool {
+	_, ok := decodeGeneratedMCPKey(raw)
+	return ok
+}
+
+func decodeGeneratedMCPKey(raw string) ([]byte, bool) {
+	dec, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil || len(dec) != 32 {
+		return nil, false
+	}
+	return dec, true
 }
 
 // deriveMCPKey 把原始材料转成 32 字节密钥：合法 base64 且解出正好 32 字节时直用，

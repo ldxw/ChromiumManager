@@ -266,3 +266,53 @@ func splitArgs(s string) []string {
 	}
 	return args
 }
+
+// splitSafeArgs 拆分用户填的额外启动参数并剔除危险项，返回（保留项，被拦项）。
+//
+// 参数经 exec.Command 的 argv 数组传递，不存在 shell 注入；真正的风险是 Chromium
+// 自身有一批 flag 能让浏览器进程执行任意命令，或打穿 manager 为用户目录 / CDP /
+// 代理建立的隔离。这些 flag 一律不交给用户指定：
+//
+//   - *-cmd-prefix / *-launcher：替换子进程命令行，等于任意命令执行（RCE）。
+//   - user-data-dir / profile-directory：把浏览器指到别的目录，读到他人 cookie。
+//   - remote-debugging-* / remote-allow-origins：改调试端点，绕过 CDP 反代绑定。
+//   - proxy-server / proxy-pac-url / host-resolver-rules：绕过后台代理与认证清理，
+//     还能把 DNS 指到任意地址。
+//   - load-extension / js-flags / v8-flags / crashpad-handler：加载外部代码。
+//   - no-sandbox / single-process：削弱沙箱与进程隔离，配合前几类放大危害。
+func splitSafeArgs(s string) ([]string, []string) {
+	var safe, dropped []string
+	for _, arg := range splitArgs(s) {
+		if dangerousChromeArg(arg) {
+			dropped = append(dropped, arg)
+			continue
+		}
+		safe = append(safe, arg)
+	}
+	return safe, dropped
+}
+
+func dangerousChromeArg(arg string) bool {
+	if !strings.HasPrefix(arg, "-") {
+		return false
+	}
+	name := strings.TrimLeft(arg, "-")
+	if i := strings.IndexByte(name, '='); i >= 0 {
+		name = name[:i]
+	}
+	name = strings.ToLower(name)
+	// 任何以 cmd-prefix / launcher 结尾的 flag 都能替换子进程命令行。
+	if strings.HasSuffix(name, "cmd-prefix") || strings.HasSuffix(name, "launcher") {
+		return true
+	}
+	switch name {
+	case "user-data-dir", "profile-directory",
+		"remote-debugging-port", "remote-debugging-address", "remote-debugging-pipe",
+		"remote-debugging-targets", "remote-allow-origins",
+		"proxy-server", "proxy-pac-url", "host-resolver-rules",
+		"load-extension", "load-and-launch-app", "js-flags", "v8-flags",
+		"crashpad-handler", "no-sandbox", "single-process", "no-zygote":
+		return true
+	}
+	return false
+}

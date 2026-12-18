@@ -379,7 +379,11 @@ func launchProfileByID(idStr string) error {
 	}
 
 	if p.Args != "" {
-		launchArgs = append(launchArgs, splitArgs(p.Args)...)
+		safe, dropped := splitSafeArgs(p.Args)
+		if len(dropped) > 0 {
+			log.Printf("[Chrome] 配置 %s 的额外参数含危险 flag，已忽略：%s", p.Name, strings.Join(dropped, " "))
+		}
+		launchArgs = append(launchArgs, safe...)
 	}
 
 	cmd := exec.Command(chromePath, launchArgs...)

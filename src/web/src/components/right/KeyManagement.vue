@@ -34,6 +34,26 @@
       <div v-if="ttlEnvTtl" class="dh-env">
         环境变量 MCP_SHIM_TICKET_TTL={{ ttlEnvTtl }}，{{ ttlEnvShadowed ? '当前被后台设置覆盖（后台优先）' : '未设置后台值时由它生效' }}。
       </div>
+      <div class="dh-row map-row">
+        <div class="dh-info">
+          <div class="dh-label">地图服务（隐私）</div>
+          <div class="dh-tip">位置选择默认把坐标/搜索词发往 OpenStreetMap 与 Nominatim。可改填自建服务，或开启「关闭地理编码」阻断位置与浏览器语言外发（此时仍可手动在地图点选，仅不显示地名）。</div>
+        </div>
+      </div>
+      <div class="map-fields">
+        <div class="map-field">
+          <span class="mf-label">瓦片地址</span>
+          <el-input v-model="mapTileURL" :placeholder="defaultTileURL || '留空恢复默认'" clearable></el-input>
+        </div>
+        <div class="map-field">
+          <span class="mf-label">地理编码基址</span>
+          <el-input v-model="mapGeocodeURL" :placeholder="defaultGeoURL || '留空恢复默认'" :disabled="mapGeocodeOff" clearable></el-input>
+        </div>
+        <div class="map-field map-actions">
+          <el-checkbox v-model="mapGeocodeOff">关闭地理编码（不外发坐标/搜索词）</el-checkbox>
+          <el-button type="primary" plain :loading="mapLoading" @click="onSaveMapServices">保存</el-button>
+        </div>
+      </div>
     </div>
 
     <div class="key-table-wrap">
@@ -146,7 +166,8 @@ import { Plus } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElLoading, ElDialog } from 'element-plus'
 import {
   getMCPKeys, addMCPKey, updateMCPKey, deleteMCPKey, reissueMCPKeyTicket, getMCPKeyDownloadURL,
-  getMCPDefaultCDPHTTP, setMCPDefaultCDPHTTP, getMCPTicketTTL, setMCPTicketTTL
+  getMCPDefaultCDPHTTP, setMCPDefaultCDPHTTP, getMCPTicketTTL, setMCPTicketTTL,
+  getMapServices, setMapServices
 } from '@/api'
 import { useBreakpoint } from '@/utils/useBreakpoint'
 
@@ -199,6 +220,13 @@ const ttlSourceText = computed(() => ({
   backend: '后台设置', env: '环境变量', default: '默认值'
 }[ttlSource.value] || '默认'))
 
+const mapTileURL = ref('')
+const mapGeocodeURL = ref('')
+const mapGeocodeOff = ref(false)
+const defaultTileURL = ref('')
+const defaultGeoURL = ref('')
+const mapLoading = ref(false)
+
 const formDialog = ref(false)
 const formRef = ref(null)
 const form = reactive({})
@@ -221,6 +249,7 @@ watch(
       fetchList()
       fetchDefaultHTTP()
       fetchTicketTTL()
+      fetchMapServices()
     }
   }
 )
@@ -234,6 +263,7 @@ onMounted(() => {
     fetchList()
     fetchDefaultHTTP()
     fetchTicketTTL()
+    fetchMapServices()
   }
 })
 
@@ -262,6 +292,41 @@ const onSaveTicketTTL = async () => {
     if (!err?.silent) ElMessage.error('保存失败：' + (err?.message || err))
   } finally {
     ticketTTLLoading.value = false
+  }
+}
+
+const fetchMapServices = async () => {
+  try {
+    const res = await getMapServices()
+    if (res) {
+      defaultTileURL.value = res.defaultTileUrl || ''
+      defaultGeoURL.value = res.defaultGeoUrl || ''
+      mapTileURL.value = res.tileUrl || ''
+      mapGeocodeURL.value = res.geocodeUrl || ''
+      mapGeocodeOff.value = !res.geocodeEnabled
+    }
+  } catch (err) {
+    console.error(err)
+  }
+}
+
+const onSaveMapServices = async () => {
+  mapLoading.value = true
+  try {
+    await setMapServices({
+      tileUrl: mapTileURL.value,
+      geocodeUrl: mapGeocodeURL.value,
+      geocodeOff: mapGeocodeOff.value
+    })
+    ElMessage.success('地图服务配置已保存')
+    await fetchMapServices()
+    // 让已打开的地图组件用上最新配置，下次打开即生效。
+    const { loadMapConfig } = await import('@/utils/mapPicker')
+    await loadMapConfig()
+  } catch (err) {
+    if (!err?.silent) ElMessage.error('保存失败：' + (err?.message || err))
+  } finally {
+    mapLoading.value = false
   }
 }
 
@@ -481,10 +546,34 @@ const onDeleteClick = (row) => {
     font-size: 12px;
     line-height: 1.5;
   }
-  .ttl-row {
+  .ttl-row, .map-row {
     margin-top: 14px;
     padding-top: 14px;
     border-top: 1px solid var(--el-border-color-lighter);
+  }
+  .map-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 10px;
+  }
+  .map-field {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .mf-label {
+    flex: 0 0 96px;
+    font-size: 13px;
+    color: $text-color2;
+  }
+  .map-field .el-input {
+    flex: 1 1 260px;
+    min-width: 0;
+  }
+  .map-actions {
+    justify-content: space-between;
   }
 }
 .key-table-wrap {

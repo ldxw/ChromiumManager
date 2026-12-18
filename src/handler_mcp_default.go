@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -15,7 +16,19 @@ import (
 const (
 	mcpDefaultCDPHTTPSettingKey = "default_cdp_http"
 	mcpTicketTTLSettingKey      = "ticket_ttl"
+	mcpMapTileURLSettingKey     = "map_tile_url"
+	mcpGeocodeURLSettingKey     = "geocode_url"
 )
+
+// 地图服务的默认端点。保留为变量便于测试与将来按部署调整。
+// 地理编码走 Nominatim，瓦片走 OSM；管理员可在后台改成自建服务以阻断第三方外发。
+var (
+	defaultMapTileURL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+	defaultGeocodeURL = "https://nominatim.openstreetmap.org"
+)
+
+// mapGeocodeOff 是后台「关闭地理编码」的存库标记，区别于「未设置回默认」的空串。
+const mapGeocodeOff = "off"
 
 // mcpSettingGet 读一个后台设置；未设置或读库失败返回空串。
 func mcpSettingGet(key string) string {
@@ -132,4 +145,100 @@ func setMCPTicketTTL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, Response[any]{Code: 200, Message: "success", Data: map[string]any{"ticketTtl": ttl}})
+}
+
+// --- 地图服务（瓦片 / 地理编码）---
+//
+// 地图组件默认把坐标、搜索词与 navigator.language 发往 Nominatim / OSM 等第三方。
+// 后台允许改成自建服务或关闭地理编码，避免位置数据与浏览器语言指纹外发。
+// 这里只做 URL 白名单校验（仅 http/https），返回规范化后的基址供前端使用。
+
+// normalizeServiceURL 校验并规范化一个服务基址：仅允许 http/https，不接受查询串或片段。
+// 允许路径与 {s}{z}{x}{y} 之类的占位符；空串返回空（表示关闭/恢复默认由调用方决定）。
+func normalizeServiceURL(raw string) (string, string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", "仅支持 http/https 开头的完整 URL"
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "", "URL 不能包含查询串或 # 片段"
+	}
+	return raw, ""
+}
+
+// resolveMapServices 返回当前生效的瓦片 URL 与地理编码基址（geocode 为空表示关闭）。
+// 优先级：后台设置 > 内置默认；后台显式存空串表示关闭该项。
+func resolveMapServices() (tileURL, geocodeURL string) {
+	tileURL = defaultMapTileURL
+	geocodeURL = defaultGeocodeURL
+	if v := mcpSettingGet(mcpMapTileURLSettingKey); v != "" {
+		tileURL = v
+	}
+	if v := mcpSettingGet(mcpGeocodeURLSettingKey); v != "" {
+		if v == mapGeocodeOff {
+			geocodeURL = "" // 显式关闭地理编码
+		} else {
+			geocodeURL = v
+		}
+	}
+	return
+}
+
+// getMapServices 返回当前地图服务配置与默认值，供后台设置页展示。
+func getMapServices(w http.ResponseWriter, r *http.Request) {
+	tile, geo := resolveMapServices()
+	writeJSON(w, Response[any]{Code: 200, Message: "success", Data: map[string]any{
+		"tileUrl":        tile,
+		"geocodeUrl":     geo,
+		"defaultTileUrl": defaultMapTileURL,
+		"defaultGeoUrl":  defaultGeocodeURL,
+		"geocodeEnabled": geo != "",
+	}})
+}
+
+// setMapServices 写入或清空地图服务配置。瓦片或地理编码留空表示恢复默认；
+// geocodeOff=true 显式关闭地理编码（存一个特殊标记，区别于未设置）。
+func setMapServices(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		TileURL      string `json:"tileUrl"`
+		GeocodeURL   string `json:"geocodeUrl"`
+		GeocodeOff   bool   `json:"geocodeOff"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, Response[any]{Code: 400, Message: "invalid request body"})
+		return
+	}
+	if t, msg := normalizeServiceURL(body.TileURL); msg != "" {
+		writeJSON(w, Response[any]{Code: 400, Message: "瓦片地址：" + msg})
+		return
+	} else {
+		body.TileURL = t
+	}
+	if t, msg := normalizeServiceURL(body.GeocodeURL); msg != "" {
+		writeJSON(w, Response[any]{Code: 400, Message: "地理编码地址：" + msg})
+		return
+	} else {
+		body.GeocodeURL = t
+	}
+	// 关闭地理编码用特殊标记存库，区别于「未设置回默认」。
+	geocodeVal := body.GeocodeURL
+	if body.GeocodeOff {
+		geocodeVal = mapGeocodeOff
+	}
+	if err := mcpSettingSet(mcpMapTileURLSettingKey, body.TileURL); err != nil {
+		writeJSON(w, Response[any]{Code: 500, Message: err.Error()})
+		return
+	}
+	if err := mcpSettingSet(mcpGeocodeURLSettingKey, geocodeVal); err != nil {
+		writeJSON(w, Response[any]{Code: 500, Message: err.Error()})
+		return
+	}
+	tile, geo := resolveMapServices()
+	writeJSON(w, Response[any]{Code: 200, Message: "success", Data: map[string]any{
+		"tileUrl": tile, "geocodeUrl": geo, "geocodeEnabled": geo != "",
+	}})
 }

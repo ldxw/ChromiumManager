@@ -27,6 +27,26 @@ func encKeyCipherCount() (int, error) {
 	return n, err
 }
 
+// sanitizeEncKeyLoadError 把主密钥加载错误映射成不含内部路径/系统细节的安全文案。
+// 底层 fmt.Errorf("%w") 会带上 open /path: permission denied 等文本，管理员状态接口
+// 不应把它们原样回给前端；这里按关键词归类，只保留我们自己写死的引导语。
+func sanitizeEncKeyLoadError(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := err.Error()
+	switch {
+	case strings.Contains(text, "损坏"):
+		return "主密钥文件内容损坏，可从 .bak 备份恢复或在后台强制重建"
+	case strings.Contains(text, "失败"):
+		return "密钥文件读取失败，请检查数据目录权限与启动配置"
+	case strings.Contains(text, "未配置"):
+		return "未配置主密钥"
+	default:
+		return "主密钥状态异常，请检查数据目录权限与配置"
+	}
+}
+
 // buildEncKeyStatus 汇总主密钥状态，GET 与 POST 成功共用，保证前端拿到同结构。
 func buildEncKeyStatus(key []byte, source string, loadErr error) (map[string]any, error) {
 	n, err := encKeyCipherCount()
@@ -65,10 +85,7 @@ func buildEncKeyStatus(key []byte, source string, loadErr error) (map[string]any
 		blockedReason = "主密钥已初始化，重启后自动读取，请备份好密钥文件及其 .bak 备份"
 	}
 
-	message := ""
-	if loadErr != nil {
-		message = loadErr.Error()
-	}
+	message := sanitizeEncKeyLoadError(loadErr)
 	return map[string]any{
 		"configured":    configured,
 		"source":        source,
@@ -257,6 +274,9 @@ func writeMCPEncKeyFile(path string, content []byte) error {
 // writeMCPEncKeyPair 把同一份密钥内容原子写到主文件与 .bak 备份。
 // 两份都写成功才算数：主文件被误删时，loadMCPEncKeyDetailed 会自动回退到备份恢复。
 func writeMCPEncKeyPair(content []byte) error {
+	// 与读取路径的备份回写共用 mcpKeyFileMu，保证成对写入不被回写打断成 new 主 / old 备。
+	mcpKeyFileMu.Lock()
+	defer mcpKeyFileMu.Unlock()
 	if err := writeMCPEncKeyFile(defaultMCPEncKeyPath(), content); err != nil {
 		return fmt.Errorf("写入主密钥文件失败：%w", err)
 	}

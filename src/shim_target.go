@@ -40,6 +40,16 @@ func shimTicket(longToken, profileID string) string {
 	return mintTicketWithTTL(longToken, profileID, shimTicketTTL())
 }
 
+// shimTicketFor 决定下载脚本里写哪张票。
+// wasTicket=true（入站凭据本身就是票据）时原样透传、不签新票——否则持票人可拿
+// 自己的票反复下载来无限续命。wasTicket=false（长期 key 入站）时才签发新票。
+func shimTicketFor(longToken, profileID, original string, wasTicket bool) string {
+	if wasTicket {
+		return original
+	}
+	return shimTicket(longToken, profileID)
+}
+
 // shimSlugFromPath 从 /chrome-mcp-<slug> 取后缀；/chrome-mcp 返回空串。
 func shimSlugFromPath(p string) string {
 	const prefix = "/chrome-mcp"
@@ -74,8 +84,12 @@ func shimTarget(r *http.Request, slug string) (*shimPrefill, int, string) {
 	cred := shimCredential(r)
 	// 后台「下载地址」里放的是短期票据（不是长期 key），先解回长期 key 再走
 	// 下面的正常鉴权；长期 key 原样进来时 resolveTicket 落空，不受影响。
+	// 记录入站凭据本身是否是票据：持票人不能拿自己的票再签一张新票无限续命，
+	// 那种请求只能原样透传原票据，到期仍失效，真正续期必须走管理后台。
+	original, wasTicket := cred, false
 	if resolved, _, ok := resolveTicket(cred); ok {
 		cred = resolved
+		wasTicket = true
 	}
 
 	if !mcpKeys.enabled() {
@@ -90,7 +104,7 @@ func shimTarget(r *http.Request, slug string) (*shimPrefill, int, string) {
 		if !constantTimeEqualStrings(cred, token) {
 			return nil, http.StatusUnauthorized, "token 不匹配"
 		}
-		return &shimPrefill{token: shimTicket(token, ""), httpBase: shimHTTPBase(r), slug: ""}, 0, ""
+		return &shimPrefill{token: shimTicketFor(token, "", original, wasTicket), httpBase: shimHTTPBase(r), slug: ""}, 0, ""
 	}
 
 	// 多 key 模式：任何预填都必须先证明自己是这个 key。
@@ -109,7 +123,7 @@ func shimTarget(r *http.Request, slug string) (*shimPrefill, int, string) {
 		return nil, http.StatusForbidden, "该凭据只能下载自己的文件（chrome-mcp-" + b.slug + "）"
 	}
 
-	return &shimPrefill{token: shimTicket(b.token, b.profileID), httpBase: keyHTTPBase(r, b.cdpHTTP), slug: b.slug}, 0, ""
+	return &shimPrefill{token: shimTicketFor(b.token, b.profileID, original, wasTicket), httpBase: keyHTTPBase(r, b.cdpHTTP), slug: b.slug}, 0, ""
 }
 
 // keyHTTPBase 取某个 key 写进脚本的 manager 地址：该 key 配了 cdp_http 就用它，

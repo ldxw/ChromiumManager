@@ -65,6 +65,30 @@ func mintTicketWithTTL(token, profileID string, ttl time.Duration) string {
 	return ticket
 }
 
+// pruneExpiredTickets 清掉全部过期票据。mint 时也会顺带清理，但若长时间没人
+// 再 mint（例如服务空闲一夜），过期票据会一直占内存——用定时任务兜底。
+func pruneExpiredTickets() {
+	now := time.Now()
+	ticketStore.Lock()
+	defer ticketStore.Unlock()
+	for k, e := range ticketStore.entries {
+		if !e.expiresAt.After(now) {
+			delete(ticketStore.entries, k)
+		}
+	}
+}
+
+// startTicketJanitor 启动过期票据的定期清理（每 5 分钟一次）。
+func startTicketJanitor() {
+	go func() {
+		t := time.NewTicker(5 * time.Minute)
+		defer t.Stop()
+		for range t.C {
+			pruneExpiredTickets()
+		}
+	}()
+}
+
 // resolveTicket 查表解析票据。命中且未过期返回原始 token/profileID；
 // 过期项会被删除并返回 false。有效票据不删除，便于客户端在 TTL 内重连。
 func resolveTicket(ticket string) (string, string, bool) {

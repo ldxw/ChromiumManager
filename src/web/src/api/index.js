@@ -119,6 +119,15 @@ export const setMCPTicketTTL = (ttl) => {
   return request.post(`/set_mcp_ticket_ttl`, { ttl })
 }
 
+// 地图服务（瓦片/地理编码）可配置化：指向自建端点或关闭地理编码，阻断第三方外发
+export const getMapServices = () => {
+  return request.get(`/get_map_services`)
+}
+
+export const setMapServices = (data) => {
+  return request.post(`/set_map_services`, data)
+}
+
 // 加密主密钥后台托管：状态查询 + 一键初始化（落盘 DATA_DIR，启动自动读取）
 export const getMCPEncKeyStatus = () => {
   return request.get(`/get_mcp_enckey_status`)

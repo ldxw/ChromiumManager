@@ -15,12 +15,13 @@
           <div v-if="!state.readonly" class="map-picker-search">
             <el-input
               v-model="searchQuery"
-              placeholder="搜索地点"
+              :placeholder="geocodeOn ? '搜索地点' : '地理编码已关闭，请直接在地图上点选'"
+              :disabled="!geocodeOn"
               clearable
               @keyup.enter="onSearch"
             >
               <template #append>
-                <el-button :icon="Search" @click="onSearch"></el-button>
+                <el-button :icon="Search" :disabled="!geocodeOn" @click="onSearch"></el-button>
               </template>
             </el-input>
           </div>
@@ -31,14 +32,17 @@
 </template>
 
 <script setup>
-import { ref, watch, nextTick, onUnmounted } from 'vue'
+import { ref, watch, nextTick, onUnmounted, computed } from 'vue'
 import { Search, Close } from '@element-plus/icons-vue'
-import { state, resolve } from '@/utils/mapPicker'
+import { state, resolve, mapConfig } from '@/utils/mapPicker'
 
 const mapRef = ref(null)
 const searchQuery = ref('')
 let mapInstance = null
 let mapMarker = null
+
+// 地理编码被管理员关闭时，反向查询直接回退到坐标，搜索框禁用。
+const geocodeOn = computed(() => mapConfig.geocodeEnabled && !!mapConfig.geocodeUrl)
 
 const parseLocation = (loc) => {
   if (!loc) return null
@@ -52,14 +56,16 @@ const parseLocation = (loc) => {
 }
 
 const reverseGeocode = async (lat, lng) => {
+  const fallback = `${lat}, ${lng}`
+  if (!geocodeOn.value) return fallback
   try {
-    const resp = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&accept-language=${navigator.language}&lat=${lat}&lon=${lng}&zoom=10`
-    )
+    // 不再附带浏览器语言：它属指纹信息，避免随坐标外发。
+    const url = `${mapConfig.geocodeUrl}/reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=10`
+    const resp = await fetch(url)
     const data = await resp.json()
-    return data?.display_name || `${lat}, ${lng}`
+    return data?.display_name || fallback
   } catch {
-    return `${lat}, ${lng}`
+    return fallback
   }
 }
 
@@ -90,7 +96,7 @@ const initMap = () => {
 
   mapInstance = L.map(mapRef.value, { zoomControl: false }).setView([lat, lng], zoom)
   L.control.zoom({ position: 'topright' }).addTo(mapInstance)
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  L.tileLayer(mapConfig.tileUrl, {
     attribution: '&copy; OpenStreetMap',
     maxZoom: 18
   }).addTo(mapInstance)
@@ -132,10 +138,10 @@ const onClose = () => {
 
 const onSearch = async () => {
   const q = searchQuery.value.trim()
-  if (!q || !mapInstance) return
+  if (!q || !mapInstance || !geocodeOn.value) return
   try {
     const resp = await fetch(
-      `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&limit=1`
+      `${mapConfig.geocodeUrl}/search?format=json&q=${encodeURIComponent(q)}&limit=1`
     )
     const data = await resp.json()
     if (data && data.length > 0) {

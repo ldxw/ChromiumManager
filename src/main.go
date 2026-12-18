@@ -286,6 +286,7 @@ func runMCPStdio() {
 // startServer starts the HTTP server and returns immediately. The process keeps
 // running until runUI returns.
 func startServer() {
+	startTicketJanitor()
 	mux := http.NewServeMux()
 
 	// Group routes
@@ -330,6 +331,9 @@ func startServer() {
 	mux.HandleFunc("GET /get_mcp_enckey_status", getMCPEncKeyStatus)
 	mux.HandleFunc("POST /init_mcp_enckey", initMCPEncKey)
 	mux.HandleFunc("POST /rebuild_mcp_enckey", rebuildMCPEncKey)
+	// 地图服务（瓦片/地理编码）可配置化：支持自建端点或关闭地理编码，阻断位置与语言指纹第三方外发
+	mux.HandleFunc("GET /get_map_services", getMapServices)
+	mux.HandleFunc("POST /set_map_services", setMapServices)
 
 	// SSE
 	mux.HandleFunc("GET /events", eventsHandler)
@@ -357,7 +361,8 @@ func startServer() {
 	fsSub, _ := fs.Sub(webFS, "web/dist")
 	mux.Handle("/", http.FileServer(http.FS(fsSub)))
 
-	handler := withMiddleware(shimHandler(mux))
+	// 应用层 Basic Auth 兜住 nginx 之外的直连/穿透访问；MCP/CDP/脚本下载放行。
+	handler := adminAuthMiddleware(withMiddleware(shimHandler(mux)))
 	httpServer = &http.Server{Addr: serverAddr, Handler: handler}
 
 	go func() {
