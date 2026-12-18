@@ -173,10 +173,10 @@ compose 文件时，换成目标宿主机 `id -u` / `id -g` 的实际数字。
 
 不想用 Docker 的话，从 [Releases](https://github.com/ldxw/ChromiumManager/releases) 下载对应架构的压缩包，解压后运行 `ChromiumManager.exe` 即可，无需安装：
 
-- `ChromiumManager-<版本>-windows-x64-免安装版.zip`：64 位 x86 处理器（Intel / AMD）
-- `ChromiumManager-<版本>-windows-arm64-免安装版.zip`：ARM64 处理器
+- `ChromiumManager-<版本>-windows-x64-portable.zip`：64 位 x86 处理器（Intel / AMD）
+- `ChromiumManager-<版本>-windows-arm64-portable.zip`：ARM64 处理器
 
-包内已包含 Chromium 内核和管理器，指纹由管理器运行时注入，解压即用。不确定架构时选 `x64`。
+`portable` 即免安装/便携版，解压即用。包内已包含 Chromium 内核和管理器，指纹由管理器运行时注入。不确定架构时选 `x64`。
 
 ### 环境变量
 
