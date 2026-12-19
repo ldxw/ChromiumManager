@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -15,6 +16,35 @@ import (
 const managerWindowClass = "ChromiumManager"
 
 func attachParentConsole() {}
+
+// managerUITempDir returns a writable TMPDIR for the Manager UI Chromium. Its
+// ProcessSingleton creates a unique temp dir under TMPDIR for its IPC socket;
+// an inherited TMPDIR pointing at a missing or unwritable path makes Chromium
+// abort with exit 21 before any window appears. dataDir is writable by the user
+// running the Manager (abc in the container), so a dedicated dir under it is
+// always safe.
+func managerUITempDir() (string, error) {
+	dir := filepath.Join(dataDir, "manager-ui-tmp")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// replaceEnv returns env with key set to value, dropping any existing entry for
+// key. Appending would let a stale duplicate (e.g. an inherited TMPDIR) win in
+// the child, so the old value must be removed first.
+func replaceEnv(env []string, key, value string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env)+1)
+	for _, e := range env {
+		if strings.HasPrefix(e, prefix) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return append(out, prefix+value)
+}
 
 // startManagerUI launches the Manager UI as a Chromium app window in its own
 // profile and returns a channel closed when the window exits, plus a cleanup
@@ -39,6 +69,16 @@ func startManagerUI() (<-chan struct{}, func(), error) {
 	cmd := exec.Command(chromePath, args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	// Chromium 的 ProcessSingleton 会在 TMPDIR 下建唯一临时目录放 socket。容器
+	// 继承来的 TMPDIR 若指向不存在或不可写的路径，会以 "Failed to create socket
+	// directory" 中止（exit 21），窗口根本起不来，表现为管理界面整片黑屏。固定
+	// 给一个 manager 自己拥有、必定可写的目录；用 replaceEnv 替换而非追加，避免
+	// 继承的旧 TMPDIR 因环境变量重复、排在前面而先生效。
+	if tmpDir, tmpErr := managerUITempDir(); tmpErr != nil {
+		log.Printf("[Manager UI] cannot prepare TMPDIR (%v); using inherited environment", tmpErr)
+	} else {
+		cmd.Env = replaceEnv(os.Environ(), "TMPDIR", tmpDir)
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, nil, fmt.Errorf("start Manager window: %w", err)
 	}
