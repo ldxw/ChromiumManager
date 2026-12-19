@@ -691,7 +691,7 @@ jobs:
             for tag in "$@"; do
               timeout --foreground --kill-after=30 "${PUSH_TIMEOUT}" \
                 skopeo copy --all --format v2s2 \
-                --retry-times 3 --retry-delay 10 \
+                --retry-times 3 --retry-delay 10s \
                 --authfile "${HOME}/.docker/config.json" \
                 "docker://${src}" "docker://${tag}" || return $?
             done
