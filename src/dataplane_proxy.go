@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,17 +20,84 @@ import (
 // 也可指定 HTTP/SOCKS5 代理访问 github.com 与镜像（查版本、下载都走它）。
 
 const (
-	dataplaneMirrorSettingKey = "dataplane_mirror"
-	dataplaneProxySettingKey  = "dataplane_proxy"
+	dataplaneMirrorSettingKey        = "dataplane_mirror"
+	dataplaneProxySettingKey         = "dataplane_proxy"
+	dataplaneMirrorSelectionKey      = "dataplane_mirror_selection"
+	dataplaneCustomMirrorsSettingKey = "dataplane_custom_mirrors"
 )
 
-// builtinReleaseMirrors 是内置的 Release 下载前缀。空串表示直连 github.com，
-// 排首位保证默认链路最短；其余把原始 release URL 整个拼在前缀后面（ghproxy 风格）。
-var builtinReleaseMirrors = []string{
-	"",
-	"https://ghproxy.net/",
-	"https://ghfast.top/",
-	"https://gh-proxy.com/",
+// releaseMirror 是下载源下拉里的一项。Prefix 空串表示直连 GitHub 官方；
+// 其余把原始 release URL 整个拼在前缀后面（ghproxy 风格）。
+type releaseMirror struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Prefix string `json:"prefix"`
+	// Builtin 为 true 的项由程序内置，前端不允许删除。
+	Builtin bool `json:"builtin"`
+}
+
+const officialMirrorID = "official"
+
+// builtinReleaseMirrors 是内置下载源。官方直连排首位且为默认；不再自动轮询，
+// 用户要加速才在下拉里显式选某个镜像。
+var builtinReleaseMirrors = []releaseMirror{
+	{ID: officialMirrorID, Name: "GitHub 官方（默认）", Prefix: "", Builtin: true},
+	{ID: "ghproxy", Name: "ghproxy.net", Prefix: "https://ghproxy.net/", Builtin: true},
+	{ID: "ghfast", Name: "ghfast.top", Prefix: "https://ghfast.top/", Builtin: true},
+	{ID: "gh-proxy", Name: "gh-proxy.com", Prefix: "https://gh-proxy.com/", Builtin: true},
+}
+
+// customMirror 是用户自己添加并保存的镜像源，只能由用户自己删除。
+type customMirror struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Prefix string `json:"prefix"`
+}
+
+// builtinMirrorPrefix 按 ID 找内置镜像前缀；找不到返回 ("", false)。
+func builtinMirrorPrefix(id string) (string, bool) {
+	for _, m := range builtinReleaseMirrors {
+		if m.ID == id {
+			return m.Prefix, true
+		}
+	}
+	return "", false
+}
+
+// loadCustomMirrors 读取用户自定义镜像列表，解析失败时当作空列表。
+func loadCustomMirrors() []customMirror {
+	raw := mcpSettingGet(dataplaneCustomMirrorsSettingKey)
+	if raw == "" {
+		return nil
+	}
+	var list []customMirror
+	if json.Unmarshal([]byte(raw), &list) != nil {
+		log.Printf("[DataPlane] 自定义镜像配置解析失败，按空列表处理")
+		return nil
+	}
+	return list
+}
+
+// saveCustomMirrors 持久化用户自定义镜像列表；空列表删除该设置行。
+func saveCustomMirrors(list []customMirror) error {
+	if len(list) == 0 {
+		return mcpSettingSet(dataplaneCustomMirrorsSettingKey, "")
+	}
+	b, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	return mcpSettingSet(dataplaneCustomMirrorsSettingKey, string(b))
+}
+
+// customMirrorPrefix 按 ID 在自定义列表里找前缀；找不到返回 ("", false)。
+func customMirrorPrefix(id string) (string, bool) {
+	for _, m := range loadCustomMirrors() {
+		if m.ID == id {
+			return m.Prefix, true
+		}
+	}
+	return "", false
 }
 
 // dataplaneRedacted 是回显代理/镜像 URL 时替换密码的哨兵。
@@ -163,23 +232,34 @@ func dataplaneHTTPClient(proxyRaw string) (*http.Client, error) {
 	return &http.Client{Transport: tr}, nil
 }
 
-// releaseCandidateURLs 返回下载地址候选列表，按优先级排列。
-// 配了自定义镜像时只用那一个；否则内置镜像轮换（直连优先）。
+// selectedMirrorPrefix 返回当前生效的镜像前缀。优先级：选中的镜像 ID > 旧版直接保存的
+// dataplane_mirror 前缀（兼容老配置）> 官方直连（空串）。不再自动轮询多个镜像。
+func selectedMirrorPrefix() string {
+	sel := strings.TrimSpace(mcpSettingGet(dataplaneMirrorSelectionKey))
+	if sel != "" && sel != officialMirrorID {
+		if p, ok := builtinMirrorPrefix(sel); ok {
+			return p
+		}
+		if p, ok := customMirrorPrefix(sel); ok {
+			return p
+		}
+	}
+	// 兼容旧版：老配置把镜像前缀直接存在 dataplane_mirror。
+	if legacy := strings.TrimSpace(mcpSettingGet(dataplaneMirrorSettingKey)); legacy != "" {
+		return legacy
+	}
+	return ""
+}
+
+// releaseCandidateURLs 返回下载地址候选列表。默认只走官方直连一项；
+// 选中某镜像后只用那一个前缀，不再逐个轮询。
 func releaseCandidateURLs(direct string) []string {
 	direct = strings.TrimPrefix(direct, "/")
-	prefixes := builtinReleaseMirrors
-	if custom := strings.TrimSpace(mcpSettingGet(dataplaneMirrorSettingKey)); custom != "" {
-		prefixes = []string{custom}
+	prefix := selectedMirrorPrefix()
+	if prefix == "" {
+		return []string{direct}
 	}
-	out := make([]string, 0, len(prefixes))
-	for _, m := range prefixes {
-		if m == "" {
-			out = append(out, direct)
-			continue
-		}
-		out = append(out, strings.TrimSuffix(m, "/")+"/"+direct)
-	}
-	return out
+	return []string{strings.TrimSuffix(prefix, "/") + "/" + direct}
 }
 
 // socks5Dialer 是 RFC 1928 的最小客户端，域名交由代理侧解析（socks5h 语义），

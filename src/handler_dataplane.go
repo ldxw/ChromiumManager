@@ -31,50 +31,124 @@ func getDataplane(w http.ResponseWriter, r *http.Request) {
 	}})
 }
 
-// getDataplaneDownload 返回下载源配置与内置镜像列表（供后台设置页展示）。
+// getDataplaneDownload 返回下载源配置：内置镜像列表、用户自定义镜像、当前选中项、
+// 下载代理。内置项带 builtin=true，前端据此禁止删除。
 func getDataplaneDownload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, Response[any]{Code: 200, Message: "success", Data: map[string]any{
-		"mirror":       redactDataplaneURL(mcpSettingGet(dataplaneMirrorSettingKey)),
-		"proxy":        redactDataplaneURL(mcpSettingGet(dataplaneProxySettingKey)),
+		"selection":      currentMirrorSelection(),
 		"builtinMirrors": builtinReleaseMirrors,
+		"customMirrors":  loadCustomMirrors(),
+		"proxy":          redactDataplaneURL(mcpSettingGet(dataplaneProxySettingKey)),
 	}})
 }
 
-// setDataplaneDownload 写入或清空下载源配置。mirror/proxy 留空表示恢复默认。
+// currentMirrorSelection 返回当前选中的镜像 ID。旧配置（直接存的镜像前缀）映射到
+// 一个临时的自定义项 ID，便于前端正确高亮；默认官方。
+func currentMirrorSelection() string {
+	if sel := strings.TrimSpace(mcpSettingGet(dataplaneMirrorSelectionKey)); sel != "" {
+		return sel
+	}
+	if legacy := strings.TrimSpace(mcpSettingGet(dataplaneMirrorSettingKey)); legacy != "" {
+		// 老配置直接存前缀，找出它对应的内置项；否则标记为 legacy 自定义。
+		for _, m := range builtinReleaseMirrors {
+			if strings.TrimSuffix(m.Prefix, "/") == strings.TrimSuffix(legacy, "/") {
+				return m.ID
+			}
+		}
+		return "legacy"
+	}
+	return officialMirrorID
+}
+
+// setDataplaneDownload 保存下载源。selection 为镜像 ID（内置或自定义）；
+// customMirrors 是用户自己维护的镜像列表；proxy 留空恢复默认。
+// 自定义镜像的增删只能改自己添加的数据，内置项不接受前端写入。
 func setDataplaneDownload(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Mirror string `json:"mirror"`
-		Proxy  string `json:"proxy"`
+		Selection     string         `json:"selection"`
+		CustomMirrors []customMirror `json:"customMirrors"`
+		Proxy         string         `json:"proxy"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, Response[any]{Code: 400, Message: "invalid request body"})
 		return
 	}
-	mirror, msg := normalizeDataplaneMirror(body.Mirror)
-	if msg != "" {
-		writeJSON(w, Response[any]{Code: 400, Message: "镜像前缀：" + msg})
-		return
+
+	// 校验并规范化自定义镜像。ID 由前端生成，服务端不接受内置 ID 冒充。
+	clean := make([]customMirror, 0, len(body.CustomMirrors))
+	seen := map[string]bool{}
+	for _, m := range body.CustomMirrors {
+		id := strings.TrimSpace(m.ID)
+		if id == "" || id == officialMirrorID || seen[id] {
+			continue
+		}
+		for _, b := range builtinReleaseMirrors {
+			if id == b.ID {
+				id = ""
+				break
+			}
+		}
+		if id == "" {
+			writeJSON(w, Response[any]{Code: 400, Message: "自定义镜像 ID 与内置项冲突"})
+			return
+		}
+		prefix, msg := normalizeDataplaneMirror(m.Prefix)
+		if msg != "" {
+			writeJSON(w, Response[any]{Code: 400, Message: "自定义镜像：" + msg})
+			return
+		}
+		name := strings.TrimSpace(m.Name)
+		if name == "" {
+			name = prefix
+		}
+		clean = append(clean, customMirror{ID: id, Name: name, Prefix: prefix})
+		seen[id] = true
 	}
+
+	// 校验选中项：必须是内置 ID 或这份自定义列表里的 ID；否则回落官方。
+	selection := strings.TrimSpace(body.Selection)
+	if selection != officialMirrorID {
+		if _, ok := builtinMirrorPrefix(selection); !ok {
+			found := false
+			for _, m := range clean {
+				if m.ID == selection {
+					found = true
+					break
+				}
+			}
+			if !found {
+				selection = officialMirrorID
+			}
+		}
+	}
+
 	proxy, msg := normalizeDataplaneProxy(body.Proxy)
 	if msg != "" {
 		writeJSON(w, Response[any]{Code: 400, Message: msg})
 		return
 	}
-	// 前端回显的密码是哨兵；用户未改密码直接保存时，用库里的真实密码还原，
-	// 避免把 **** 当成密码写回导致下载代理/镜像失效。
-	mirror = restoreDataplaneSecret(mirror, mcpSettingGet(dataplaneMirrorSettingKey))
+	// 前端回显的密码是哨兵；用户未改密码直接保存时用库里的真实密码还原。
 	proxy = restoreDataplaneSecret(proxy, mcpSettingGet(dataplaneProxySettingKey))
-	if err := mcpSettingSet(dataplaneMirrorSettingKey, mirror); err != nil {
+
+	if err := saveCustomMirrors(clean); err != nil {
 		writeJSON(w, Response[any]{Code: 500, Message: err.Error()})
 		return
 	}
+	if err := mcpSettingSet(dataplaneMirrorSelectionKey, selection); err != nil {
+		writeJSON(w, Response[any]{Code: 500, Message: err.Error()})
+		return
+	}
+	// 清掉旧版前缀配置，避免它继续遮蔽选中项。
+	_ = mcpSettingSet(dataplaneMirrorSettingKey, "")
 	if err := mcpSettingSet(dataplaneProxySettingKey, proxy); err != nil {
 		writeJSON(w, Response[any]{Code: 500, Message: err.Error()})
 		return
 	}
 	writeJSON(w, Response[any]{Code: 200, Message: "success", Data: map[string]any{
-		"mirror": redactDataplaneURL(mirror),
-		"proxy":  redactDataplaneURL(proxy),
+		"selection":      selection,
+		"builtinMirrors": builtinReleaseMirrors,
+		"customMirrors":  clean,
+		"proxy":          redactDataplaneURL(proxy),
 	}})
 }
 

@@ -10,6 +10,18 @@ else
 fi
 export CM_LOCAL_TOKEN
 
+# manager 把启动日志写到 /config/data，锁冲突或数据库初始化失败时在这里能查到，
+# 不再被 /dev/null 吞掉；重定向发生前先保证目录存在。
+mkdir -p /config/data
 nohup tint2 -c /defaults/tint2rc > /dev/null 2>&1 &
-nohup manager > /dev/null 2>&1 &
+nohup manager > /config/data/manager.log 2>&1 &
+
+# 等 10101 真正开始服务再开浏览器窗口。chrome 抢在 manager 监听前打开会拿到
+# connection refused 错误页，表现为整屏 \ooo 八进制乱码。/healthz 在应用层鉴权
+# 白名单里，无需令牌；最多等 10s，超时也照常打开（manager 可能只是起得慢）。
+for i in $(seq 1 50); do
+  curl -sf -o /dev/null "http://127.0.0.1:10101/healthz" 2>/dev/null && break
+  sleep 0.2
+done
+
 nohup /usr/bin/chrome --app="http://127.0.0.1:10101/?__cm_local=${CM_LOCAL_TOKEN}" > /dev/null 2>&1 &

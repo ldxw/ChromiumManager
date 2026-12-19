@@ -97,6 +97,11 @@ export const deleteProxy = (id) => {
   return request.post(`/delete_proxy`, { id })
 }
 
+// 代理连通性检测：真实发一次请求，回显出口 IP 与耗时
+export const testProxy = (id) => {
+  return request.post(`/test_proxy`, { id }, { timeout: 20000 })
+}
+
 // MCP key APIs（AES-GCM 加密存储，列表只回脱敏前缀）
 export const getMCPKeys = () => {
   return request.get(`/get_mcp_keys`)

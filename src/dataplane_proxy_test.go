@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -76,29 +77,43 @@ func TestReleaseCandidateURLs(t *testing.T) {
 
 	direct := "https://github.com/SagerNet/sing-box/releases/download/v1.14.10/sing-box-x.tar.gz"
 
-	// 未配置自定义镜像时内置轮换，第一项必须是直连。
+	// 默认只走官方直连一项，不再自动轮询内置镜像。
 	_ = mcpSettingSet(dataplaneMirrorSettingKey, "")
+	_ = mcpSettingSet(dataplaneMirrorSelectionKey, officialMirrorID)
+	_ = mcpSettingSet(dataplaneCustomMirrorsSettingKey, "")
 	got := releaseCandidateURLs(direct)
-	if len(got) == 0 || got[0] != direct {
-		t.Fatalf("默认候选第一项应为直连，got=%v", got)
-	}
-	found := false
-	for _, u := range got {
-		if strings.Contains(u, "ghproxy.net") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("默认候选应包含内置镜像，got=%v", got)
+	if len(got) != 1 || got[0] != direct {
+		t.Fatalf("默认候选应只有官方直连一项，got=%v", got)
 	}
 
-	// 自定义镜像时只用那一个，且把完整 direct 拼到前缀后。
-	_ = mcpSettingSet(dataplaneMirrorSettingKey, "https://my.mirror/prefix/")
+	// 选中内置镜像时只用那一个前缀，完整 direct 拼到前缀后。
+	_ = mcpSettingSet(dataplaneMirrorSelectionKey, "ghproxy")
+	got = releaseCandidateURLs(direct)
+	if len(got) != 1 || got[0] != "https://ghproxy.net/"+direct {
+		t.Errorf("内置镜像候选不符，got=%v", got)
+	}
+
+	// 选中自定义镜像时只用那一个前缀。
+	custom := []customMirror{{ID: "my", Name: "my", Prefix: "https://my.mirror/prefix/"}}
+	b, _ := json.Marshal(custom)
+	_ = mcpSettingSet(dataplaneCustomMirrorsSettingKey, string(b))
+	_ = mcpSettingSet(dataplaneMirrorSelectionKey, "my")
 	got = releaseCandidateURLs(direct)
 	if len(got) != 1 || got[0] != "https://my.mirror/prefix/"+direct {
 		t.Errorf("自定义镜像候选不符，got=%v", got)
 	}
+
+	// 旧版直接存前缀仍兼容。
+	_ = mcpSettingSet(dataplaneMirrorSelectionKey, "")
+	_ = mcpSettingSet(dataplaneCustomMirrorsSettingKey, "")
+	_ = mcpSettingSet(dataplaneMirrorSettingKey, "https://legacy.mirror/")
+	got = releaseCandidateURLs(direct)
+	if len(got) != 1 || got[0] != "https://legacy.mirror/"+direct {
+		t.Errorf("旧版前缀候选不符，got=%v", got)
+	}
+
 	_ = mcpSettingSet(dataplaneMirrorSettingKey, "")
+	_ = mcpSettingSet(dataplaneMirrorSelectionKey, "")
 }
 
 func TestDataplaneHTTPClientProxy(t *testing.T) {
@@ -213,7 +228,7 @@ func TestSocks5DialerRejectsBadAuthVersion(t *testing.T) {
 		}
 		defer conn.Close()
 		readFull(conn, make([]byte, 4)) // 方法协商（含 user/pass）
-		conn.Write([]byte{0x05, 0x02}) // 选 user/pass
+		conn.Write([]byte{0x05, 0x02})  // 选 user/pass
 		// 读认证消息：VER(1)+ULEN(1)+user(4)+PLEN(1)+pass(4) = 11 字节
 		readFull(conn, make([]byte, 1+1+4+1+4))
 		conn.Write([]byte{0x02, 0x00}) // 认证回复 VER 非法

@@ -235,7 +235,12 @@ func main() {
 	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(quit)
 
-	if uiClosed, closeUI, err := startManagerUI(); err == nil {
+	if os.Getenv(localTokenEnv) != "" {
+		// 容器内：管理窗口由 /scripts/start.sh 用带一次性令牌的 URL 启动，
+		// 本进程只提供服务、等关闭信号，不再重复开一个会 401 的窗口。
+		log.Printf("[App] 容器内管理窗口由 start.sh 接管，本进程只提供服务")
+		<-quit
+	} else if uiClosed, closeUI, err := startManagerUI(); err == nil {
 		select {
 		case <-uiClosed:
 			log.Printf("[Manager UI] window closed")
@@ -291,6 +296,13 @@ func startServer() {
 	startTicketJanitor()
 	mux := http.NewServeMux()
 
+	// 健康检查：/scripts/start.sh 用它等待 10101 真正开始服务再打开管理窗口，
+	// 避免浏览器抢跑拿到 connection refused 错误页（表现为整屏八进制乱码）。
+	// 已在 isAdminPublicPath 白名单里，无需任何凭据即可探测。
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
 	// Group routes
 	mux.HandleFunc("GET /get_groups", getGroups)
 	mux.HandleFunc("POST /add_group", addGroup)
@@ -316,6 +328,7 @@ func startServer() {
 	mux.HandleFunc("POST /add_proxy", addProxy)
 	mux.HandleFunc("POST /update_proxy", updateProxy)
 	mux.HandleFunc("POST /delete_proxy", deleteProxy)
+	mux.HandleFunc("POST /test_proxy", testProxy)
 
 	// 前端能力开关：Windows 免安装版关闭 MCP/Key，据此隐藏相应入口。
 	mux.HandleFunc("GET /get_features", getFeatures)

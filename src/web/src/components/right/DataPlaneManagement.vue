@@ -69,28 +69,77 @@
         <div class="dp-download">
           <div class="dp-download-head">下载源</div>
           <div class="dp-download-tip">
-            默认按「直连 →
-            内置镜像」逐个尝试，哪个先通用哪个。填自定义镜像后只走它；填代理则查版本与下载都走该代理。
+            默认走 GitHub 官方直连，不再自动轮询加速镜像。选内置镜像或自定义源后直接保存；
+            下载代理可选，查版本与下载都走它。
           </div>
-          <el-input
-            v-model="downloadCfg.mirror"
-            placeholder="自定义镜像前缀，如 https://ghproxy.net/ （留空用内置轮换）"
-            clearable
-            class="dp-download-input"
-          ></el-input>
-          <el-input
-            v-model="downloadCfg.proxy"
-            placeholder="下载代理，如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
-            clearable
-            class="dp-download-input"
-          ></el-input>
+          <div class="dp-download-field">
+            <span class="dp-download-label">镜像源</span>
+            <el-select
+              :model-value="downloadCfg.selection"
+              placeholder="请选择镜像源"
+              class="dp-mirror-select"
+              @update:model-value="onSelectMirror"
+            >
+              <el-option
+                v-for="m in builtinMirrors"
+                :key="m.id"
+                :label="m.name"
+                :value="m.id"
+              ></el-option>
+              <el-option
+                v-for="m in customMirrors"
+                :key="m.id"
+                :label="m.name"
+                :value="m.id"
+              ></el-option>
+              <el-option label="＋ 自定义源…" value="__custom__"></el-option>
+            </el-select>
+          </div>
+
+          <div v-if="downloadCfg.selection === '__custom__'" class="dp-custom-add">
+            <el-input
+              v-model="customName"
+              placeholder="名称，如 我的镜像（留空则用前缀）"
+              class="dp-download-input"
+            ></el-input>
+            <el-input
+              v-model="customPrefix"
+              placeholder="镜像前缀，如 https://ghproxy.net/"
+              class="dp-download-input"
+            ></el-input>
+            <el-button size="small" type="primary" :loading="savingDownload" @click="onAddCustom">
+              添加并保存
+            </el-button>
+            <el-button size="small" @click="onCancelCustom">取消</el-button>
+          </div>
+
+          <div v-if="customMirrors.length" class="dp-custom-list">
+            <span class="dp-download-label">我的自定义源</span>
+            <el-tag
+              v-for="m in customMirrors"
+              :key="m.id"
+              closable
+              size="small"
+              class="dp-custom-tag"
+              @close="onRemoveCustom(m.id)"
+            >
+              {{ m.name }}
+            </el-tag>
+          </div>
+
+          <div class="dp-download-field">
+            <span class="dp-download-label">下载代理</span>
+            <el-input
+              v-model="downloadCfg.proxy"
+              placeholder="可选，如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
+              clearable
+              class="dp-proxy-input"
+            ></el-input>
+          </div>
           <div class="dp-download-actions">
             <el-button size="small" :loading="savingDownload" @click="onSaveDownload">
               保存下载源
             </el-button>
-            <span v-if="customMirrorApplied" class="dp-download-note">
-              当前使用自定义镜像，内置镜像轮换已停用
-            </span>
           </div>
         </div>
 
@@ -115,16 +164,17 @@ const openKeys = ref([])
 const versionInput = ref('')
 const errorMsg = ref('')
 const savingDownload = ref(false)
-const downloadCfg = reactive({ mirror: '', proxy: '' })
-// 后端已生效的镜像（仅在读取/保存成功后更新）；输入框的值不算已生效。
-const appliedMirror = ref('')
+const downloadCfg = reactive({ selection: 'official', proxy: '' })
+const builtinMirrors = ref([])
+const customMirrors = ref([])
+const customName = ref('')
+const customPrefix = ref('')
 const loading = reactive({ 'sing-box': false, xray: false })
 const status = reactive({
   protocols: [],
   'sing-box': { installed: false, version: '', path: '', source: '' },
   xray: { installed: false, version: '', path: '', source: '' }
 })
-const customMirrorApplied = computed(() => !!appliedMirror.value.trim())
 
 const engines = computed(() => [
   { key: 'sing-box', label: 'sing-box', status: status['sing-box'] },
@@ -148,13 +198,18 @@ const fetchStatus = async () => {
   }
 }
 
+const applyDownload = (res) => {
+  builtinMirrors.value = res.builtinMirrors || []
+  customMirrors.value = res.customMirrors || []
+  downloadCfg.selection = res.selection || 'official'
+  downloadCfg.proxy = res.proxy || ''
+}
+
 const fetchDownload = async () => {
   try {
     const res = await getDataplaneDownload()
     if (!res) return false
-    downloadCfg.mirror = res.mirror || ''
-    downloadCfg.proxy = res.proxy || ''
-    appliedMirror.value = res.mirror || ''
+    applyDownload(res)
     return true
   } catch (err) {
     if (!err?.silent) errorMsg.value = '读取下载源失败：' + (err?.message || err)
@@ -162,25 +217,69 @@ const fetchDownload = async () => {
   }
 }
 
-const onSaveDownload = async () => {
+// 选中内置/自定义镜像：直接保存；选「自定义源」只展开输入框，不改后端。
+const onSelectMirror = async (id) => {
+  if (id === '__custom__') {
+    downloadCfg.selection = '__custom__'
+    customName.value = ''
+    customPrefix.value = ''
+    return
+  }
+  downloadCfg.selection = id
+  await saveDownload(false)
+}
+
+const onCancelCustom = () => {
+  downloadCfg.selection = 'official'
+  customName.value = ''
+  customPrefix.value = ''
+}
+
+const onAddCustom = async () => {
+  const prefix = customPrefix.value.trim()
+  if (!prefix) {
+    ElMessage.warning('请填写镜像前缀')
+    return
+  }
+  const id = 'custom-' + Date.now()
+  const next = [...customMirrors.value, { id, name: customName.value.trim() || prefix, prefix }]
+  await saveDownload(true, { selection: id, customMirrors: next })
+  customName.value = ''
+  customPrefix.value = ''
+}
+
+// 只能删除自己添加的自定义源：内置项根本不在这个列表里。
+const onRemoveCustom = async (id) => {
+  const next = customMirrors.value.filter((m) => m.id !== id)
+  const selection = downloadCfg.selection === id ? 'official' : downloadCfg.selection
+  await saveDownload(true, { selection, customMirrors: next })
+}
+
+const saveDownload = async (showSuccess, override = {}) => {
   errorMsg.value = ''
   savingDownload.value = true
   try {
     const res = await setDataplaneDownload({
-      mirror: downloadCfg.mirror.trim(),
+      selection: override.selection ?? downloadCfg.selection,
+      customMirrors: override.customMirrors ?? customMirrors.value,
       proxy: downloadCfg.proxy.trim()
     })
-    if (res) {
-      downloadCfg.mirror = res.mirror || ''
-      downloadCfg.proxy = res.proxy || ''
-      appliedMirror.value = res.mirror || ''
-    }
-    ElMessage.success('下载源已保存')
+    if (res) applyDownload(res)
+    if (showSuccess) ElMessage.success('下载源已保存')
   } catch (err) {
     if (!err?.silent) errorMsg.value = '保存下载源失败：' + (err?.message || err)
+    await fetchDownload()
   } finally {
     savingDownload.value = false
   }
+}
+
+const onSaveDownload = () => {
+  if (downloadCfg.selection === '__custom__') {
+    ElMessage.warning('请填写并添加自定义源')
+    return
+  }
+  saveDownload(true)
 }
 
 const onInstall = async (engine) => {
@@ -316,6 +415,42 @@ defineExpose({ refresh: fetchStatus })
 }
 .dp-download-input {
   margin-bottom: 8px;
+}
+.dp-download-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.dp-download-label {
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  flex: 0 0 auto;
+}
+.dp-mirror-select {
+  width: 260px;
+  max-width: 100%;
+}
+.dp-proxy-input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.dp-custom-add {
+  padding: 8px;
+  margin-bottom: 8px;
+  border: 1px dashed var(--el-border-color);
+  border-radius: 4px;
+}
+.dp-custom-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.dp-custom-tag {
+  margin: 0;
 }
 .dp-download-actions {
   display: flex;

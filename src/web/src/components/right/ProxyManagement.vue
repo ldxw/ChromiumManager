@@ -71,9 +71,16 @@
         <el-table-column
           :fixed="isMobile ? false : 'right'"
           label="操作"
-          :width="isMobile ? 132 : 150"
+          :width="isMobile ? 176 : 200"
         >
           <template #default="scope">
+            <el-button
+              size="small"
+              :loading="testingId === scope.row._id"
+              @click.stop="onTestClick(scope.row)"
+            >
+              检测
+            </el-button>
             <el-button size="small" @click.stop="onEditClick(scope.row)">编辑</el-button>
             <el-button size="small" class="delete" @click.stop="onDeleteClick(scope.row)">
               删除
@@ -181,7 +188,7 @@
 import { ref, reactive, computed, watch, nextTick, onMounted } from 'vue'
 import { Plus, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElLoading, ElDialog } from 'element-plus'
-import { getProxies, getProxy, addProxy, updateProxy, deleteProxy } from '@/api'
+import { getProxies, getProxy, addProxy, updateProxy, deleteProxy, testProxy } from '@/api'
 import { languages, timezones } from '@/utils/constants'
 import { openMapPicker, viewMapLocation } from '@/utils/mapPicker'
 import { Location } from '@element-plus/icons-vue'
@@ -220,6 +227,7 @@ const emit = defineEmits(['update:modelValue', 'change', 'select'])
 
 const visible = ref(false)
 const loading = ref(false)
+const testingId = ref('')
 const list = ref([])
 const page = reactive({ current: 1, size: 8, total: 0 })
 const keyword = ref('')
@@ -355,6 +363,27 @@ const onFormConfirm = async () => {
       }
     }
   })
+}
+
+const onTestClick = async (row) => {
+  testingId.value = row._id
+  try {
+    const res = await testProxy(row._id)
+    const data = res || {}
+    if (data.ok) {
+      ElMessage.success(
+        `检测通过 · 出口 IP ${data.ip || '未知'} · 耗时 ${data.latencyMs ?? '?'} ms`
+      )
+      // 后端已把出口 IP 写回记录，刷新列表让 IP 列持久显示（含 s5 代理）
+      await fetchList()
+    } else {
+      ElMessage.error('检测失败：' + (data.error || '未知错误'))
+    }
+  } catch (err) {
+    if (!err?.silent) ElMessage.error('检测失败：' + (err?.message || err))
+  } finally {
+    testingId.value = ''
+  }
 }
 
 const onDeleteClick = (row) => {
