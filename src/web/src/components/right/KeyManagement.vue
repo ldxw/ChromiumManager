@@ -175,7 +175,11 @@
             show-password
             autocomplete="new-password"
             :placeholder="form._id ? '留空表示不修改' : '请输入 MCP key'"
-          ></el-input>
+          >
+            <template #append>
+              <el-button :icon="MagicStick" @click="onGenerateKey">随机生成</el-button>
+            </template>
+          </el-input>
         </el-form-item>
         <el-row :gutter="20">
           <el-col :xs="24" :sm="12">
@@ -245,7 +249,7 @@
 
 <script setup>
 import { ref, reactive, computed, watch, nextTick, onMounted } from 'vue'
-import { Plus } from '@element-plus/icons-vue'
+import { Plus, MagicStick } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElLoading, ElDialog } from 'element-plus'
 import {
   getMCPKeys,
@@ -500,6 +504,13 @@ const onEditClick = (row) => {
 
 const onFormCancel = () => {
   formDialog.value = false
+}
+
+const onGenerateKey = () => {
+  const bytes = new Uint8Array(32)
+  crypto.getRandomValues(bytes)
+  form.key = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  formRef.value && formRef.value.clearValidate('key')
 }
 
 const onFormConfirm = async () => {
