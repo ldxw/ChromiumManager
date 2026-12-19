@@ -43,6 +43,24 @@ func TestReplaceEnvDropsOldValue(t *testing.T) {
 	}
 }
 
+func TestCheckManagerUIUser(t *testing.T) {
+	if err := checkManagerUIUser(managerUIExpectedUID); err != nil {
+		t.Fatalf("uid=%d should be allowed, got %v", managerUIExpectedUID, err)
+	}
+	for _, uid := range []int{0, 1001, 65534} {
+		err := checkManagerUIUser(uid)
+		if err == nil {
+			t.Fatalf("uid=%d should be rejected", uid)
+		}
+		msg := err.Error()
+		for _, want := range []string{"1000", "abc", "root"} {
+			if !strings.Contains(msg, want) {
+				t.Fatalf("uid=%d error %q missing %q", uid, msg, want)
+			}
+		}
+	}
+}
+
 func TestManagerUITempDirWritable(t *testing.T) {
 	old := dataDir
 	t.Cleanup(func() { dataDir = old })

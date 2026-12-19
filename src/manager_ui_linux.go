@@ -15,7 +15,22 @@ import (
 
 const managerWindowClass = "ChromiumManager"
 
+// managerUIExpectedUID 是容器内运行 manager 与管理窗口的预期用户（abc, uid 1000）。
+// 用其他用户（尤其 root）跑会往持久化卷的 Chromium profile 里写入 root 属主文件，
+// 之后 abc 再启动就加载不了 profile、窗口起不来（表现为管理界面黑屏/资料错误）。
+// 启动时检测并在不符时明确报错，避免偷偷用错用户把 profile 越搞越脏。
+const managerUIExpectedUID = 1000
+
 func attachParentConsole() {}
+
+// checkManagerUIUser 校验当前运行用户是否为预期用户（uid 1000 / abc）。
+// 返回的错误带可操作提示，供 main 在启动窗口失败时打到 manager.log。
+func checkManagerUIUser(uid int) error {
+	if uid != managerUIExpectedUID {
+		return fmt.Errorf("管理界面必须以 uid=%d（abc 用户）权限运行，当前是 uid=%d；请用 1000 用户权限运行容器，不要用 root", managerUIExpectedUID, uid)
+	}
+	return nil
+}
 
 // managerUITempDir returns a writable TMPDIR for the Manager UI Chromium. Its
 // ProcessSingleton creates a unique temp dir under TMPDIR for its IPC socket;
@@ -50,6 +65,12 @@ func replaceEnv(env []string, key, value string) []string {
 // profile and returns a channel closed when the window exits, plus a cleanup
 // function that terminates the window if it is still running.
 func startManagerUI() (<-chan struct{}, func(), error) {
+	// 必须以 1000 用户运行管理窗口；用其他用户（尤其 root）会在持久化 profile
+	// 里留下异主文件，后续 1000 用户再启动就加载不了 profile 而黑屏。不符就
+	// 直接报错并给出提示，让运维改用 1000 权限，而不是默默污染 profile。
+	if err := checkManagerUIUser(os.Getuid()); err != nil {
+		return nil, nil, err
+	}
 	chromePath := findBrowserPath()
 	if chromePath == "" {
 		return nil, nil, fmt.Errorf("Chromium executable not found")
