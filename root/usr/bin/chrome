@@ -1,9 +1,14 @@
 #!/bin/bash
 BIN=/opt/chromium/chrome
 
-# Cleanup
+# Cleanup stale singleton locks. DATA_DIR is a persistent volume (/config), so a
+# lock left by a previous container instance makes Chromium abort with exit 21
+# (ProcessSingleton conflict) before any window appears. The manager-ui profile
+# is the one startManagerUI uses; clear it here too so a relaunch is never blocked.
 if ! pgrep -f ${BIN} > /dev/null;then
   rm -f $HOME/.config/chromium/Singleton*
+  MGR_PROFILE="${DATA_DIR:-/config/data}/manager-ui"
+  [ -d "$MGR_PROFILE" ] && rm -f "$MGR_PROFILE"/Singleton*
 fi
 
 # CHROME_SANDBOX 控制 Chromium 沙箱：

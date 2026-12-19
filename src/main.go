@@ -236,9 +236,15 @@ func main() {
 	defer signal.Stop(quit)
 
 	if uiClosed, closeUI, err := startManagerUI(); err == nil {
+		// 窗口退出不能等同于“用户关闭应用”。容器里窗口可能因 Persistent singleton
+		// 冲突、Xvfb 重建、偶发崩溃等原因退出，此时若跟着 stopServer，整个 HTTP/MCP
+		// 服务一起关闭，Selkies 抓不到任何窗口且服务不可用，表现为整片黑屏。改为只记
+		// 日志并继续等关闭信号，服务一直在，窗口退出后桌面层仍有恢复的机会。
+		go func() {
+			<-uiClosed
+			log.Printf("[Manager UI] window exited; HTTP/MCP service stays up")
+		}()
 		select {
-		case <-uiClosed:
-			log.Printf("[Manager UI] window closed")
 		case sig := <-quit:
 			log.Printf("[App] shutdown signal received (%v)", sig)
 		}

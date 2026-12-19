@@ -28,6 +28,10 @@ func startManagerUI() (<-chan struct{}, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	// /config 是持久化卷，上一次容器实例遗留的 SingletonLock 会让本次启动直接以
+	// exit 21 退出（ProcessSingleton 冲突），窗口起不来，进而触发 main 里把整个
+	// 服务关掉的逻辑。启动前先清掉，和 launch_profile 清理 profiles 目录的范式一致。
+	clearManagerUIProfileLocks(profile)
 	args := append(managerUIArgs(profile), "--class="+managerWindowClass)
 	if os.Getenv("DISPLAY") != "" {
 		args = append(args, "--ozone-platform=x11")

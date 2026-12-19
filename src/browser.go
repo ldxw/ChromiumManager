@@ -91,6 +91,17 @@ func findBrowserPath() string {
 	return ""
 }
 
+// clearManagerUIProfileLocks removes stale Chromium singleton locks from the
+// Manager UI profile. DATA_DIR is a persistent volume in the container, so a
+// lock left by a previous instance makes the next launch abort with exit 21
+// (ProcessSingleton conflict) before any window is created.
+func clearManagerUIProfileLocks(profile string) {
+	locks, _ := filepath.Glob(filepath.Join(profile, "Singleton*"))
+	for _, f := range locks {
+		_ = os.Remove(f)
+	}
+}
+
 // managerUIURL is the URL the Manager UI Chromium app window loads.
 const managerUIURL = "http://" + serverAddr
 

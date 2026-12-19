@@ -160,6 +160,7 @@ func startManagerBrowser(job windows.Handle) (windows.ProcessInformation, error)
 	if err != nil {
 		return process, err
 	}
+	clearManagerUIProfileLocks(profile)
 	args := append([]string{chromePath}, managerUIArgs(profile)...)
 	executable, err := windows.UTF16PtrFromString(chromePath)
 	if err != nil {
