@@ -1,4 +1,6 @@
-FROM docker.io/library/node:22-alpine AS nodebuilder
+# 前端只产出架构无关的静态资源，固定在宿主架构原生构建：arm64 若在 QEMU 下跑
+# pnpm install，其 native 依赖会触发 SIGILL（qemu: uncaught target signal 4）。
+FROM --platform=$BUILDPLATFORM docker.io/library/node:22-alpine AS nodebuilder
 WORKDIR /build
 RUN npm i -g pnpm@latest-10
 COPY src/web/package.json src/web/pnpm-lock.yaml ./
