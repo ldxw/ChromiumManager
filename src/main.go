@@ -235,12 +235,7 @@ func main() {
 	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(quit)
 
-	if os.Getenv(localTokenEnv) != "" {
-		// 容器内：管理窗口由 /scripts/start.sh 用带一次性令牌的 URL 启动，
-		// 本进程只提供服务、等关闭信号，不再重复开一个会 401 的窗口。
-		log.Printf("[App] 容器内管理窗口由 start.sh 接管，本进程只提供服务")
-		<-quit
-	} else if uiClosed, closeUI, err := startManagerUI(); err == nil {
+	if uiClosed, closeUI, err := startManagerUI(); err == nil {
 		select {
 		case <-uiClosed:
 			log.Printf("[Manager UI] window closed")

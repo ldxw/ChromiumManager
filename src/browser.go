@@ -5,6 +5,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,8 +98,14 @@ const managerUIURL = "http://" + serverAddr
 // app window in an isolated profile. The window size is only forced on first
 // run so a user's saved window placement is respected afterwards.
 func managerUIArgs(profile string) []string {
+	// 容器内把一次性令牌带在 URL 上，manager 换取 HttpOnly cookie 后 302 到干净 URL，
+	// 内嵌窗口自动过应用层鉴权；令牌为空（Windows 免安装版）时 URL 不变。
+	appURL := managerUIURL
+	if tok := os.Getenv(localTokenEnv); tok != "" {
+		appURL += "?" + localTokenQuery + "=" + url.QueryEscape(tok)
+	}
 	args := []string{
-		"--app=" + managerUIURL,
+		"--app=" + appURL,
 		"--user-data-dir=" + profile,
 		"--no-first-run",
 		"--no-default-browser-check",
