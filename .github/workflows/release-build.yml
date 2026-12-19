@@ -536,9 +536,9 @@ jobs:
             exit 1
           fi
 
-          # 阿里云 ACR 不认 attestation manifest，所以它的标签单独成一组，构建时分两次推：
-          # 其余目标用 buildx 默认（带 provenance），阿里云那组用 --provenance=false。
-          # 同一次 buildx build 的所有 -t 共享同一个 manifest list，没法在一趟里区分。
+          # 标签仍分两组输出：tags 给 buildx 直接构建推送（GHCR / Docker Hub），
+          # aliyun_tags 给 skopeo 从 GHCR 现成镜像复制。两组分开是因为校验方式不同：
+          # GHCR/Docker Hub 接受 Docker manifest list，阿里云按 Docker v2 仓库严格校验。
           raw_tags=""
           raw_aliyun_tags=""
           add_tag() {
@@ -580,44 +580,38 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
           if [ -n "${raw_tags}" ]; then
-            echo "本次将推送以下标签（默认 attestation）："
+            echo "本次将构建推送以下标签（Docker schema2，无 attestation）："
             printf "%s" "${raw_tags}"
           fi
           if [ -n "${raw_aliyun_tags}" ]; then
-            echo "本次将推送以下标签（关闭 attestation）："
+            echo "本次将从 GHCR 复制以下标签到阿里云："
             printf "%s" "${raw_aliyun_tags}"
           fi
 
-      # 用 shell 重试而不是 docker/build-push-action：拉基础镜像 blob 时偶发 429
-      # Too Many Requests，单次失败的构建需要整条流水线重跑。同一次 job 里重试可以复用
-      # 已下载的层（buildkit 容器在 job 内常驻），因此只补拉失败的那部分。
-      # 也正因为依赖层复用，这里不能开 --no-cache，否则每次重试都从头下载。
+      # 一次构建产出「无 attestation 的 Docker schema2 多架构镜像」，GHCR / Docker Hub
+      # / 阿里云 ACR 三家都接受这一种标准格式：
+      #   --provenance=false --sbom=false  不生成 attestation 描述符（ACR 不认那个
+      #     architecture=unknown 的空 manifest）；
+      #   --output oci-mediatypes=false  固定 Docker manifest list，而不是 OCI index
+      #     （ACR 按 Docker v2 仓库解析，收下 OCI index 后拉取会解析不出内容）。
+      # GHCR 与 Docker Hub 对这种格式完全没意见，所以 GHCR 上的就是「现成的干净镜像」。
       #
-      # 分两次推，因为 attestation 是 manifest list 级别的，同一次 buildx build 的所有 -t
-      # 共享同一个 manifest list，没法让一部分标签带 provenance、另一部分不带。
+      # 阿里云不再单独跑一次 buildx build：之前那么做要把所有层重新推一遍，ACR 接收端
+      # 一旦挂起，buildx 进程一直不退出也不报错，重试逻辑（只在命令返回非零时触发）
+      # 根本没机会跑，整条 job 挂到超时。改成用 skopeo 把 GHCR 上现成的干净镜像直接
+      # 复制（仓库到仓库的 blob 传输，不重新构建）；skopeo 有内建 HTTP 超时与
+      # --retry-times，挂起会失败退出而非假死，能被外层重试接住。
       #
-      # buildx 默认会给 manifest list 追加一条 provenance attestation manifest，
-      # architecture=unknown，内容是空描述符 application/vnd.oci.empty.v1+json。阿里云
-      # ACR 不认这个 media type，会以 `denied: unknown manifest class for
-      # application/vnd.oci.empty.v1+json` 拒绝整个推送；GHCR 与 Docker Hub 都接受。
-      #
-      # 所以 GHCR / Docker Hub 那组用默认参数，阿里云那组单独跑一次并加
-      # --provenance=false --sbom=false（--sbom 在 buildx 默认就是 false，这里写明意图）。
-      # 第二次构建复用第一次在 buildkit 里留下的层缓存，实际只是重新组 manifest 并推送。
-      # 两组互不影响：只推阿里云时第一组为空直接跳过，阿里云那次就是首次构建。
-      #
-      # 阿里云那组还要固定输出 Docker schema2（--output type=image,oci-mediatypes=false）。
-      # buildx 是否输出 OCI image index 取决于 buildkit 版本：同样加 --provenance=false，
-      # buildkit 0.20 出 application/vnd.docker.distribution.manifest.list.v2+json，较新的
-      # 出 application/vnd.oci.image.index.v1+json。ubuntu-latest 上的 buildkit 随镜像更新
-      # 而变，同一份 workflow 因此可能产出不同 media type；ACR 按 Docker v2 仓库使用，
-      # 收下 OCI index 后控制台与拉取都解析不出内容（表现为镜像"空的"）。固定成 Docker
-      # schema2 后与 ACR 的解析路径无关，也不会再随 runner 镜像漂移。
+      # 只有勾了 GHCR 才有可复制的源；若只勾阿里云、没勾 GHCR，则退回 buildx 直接推
+      # ACR（同样是干净格式），并用 timeout 兜底防止假死。
       #
       # 每组推送成功后回读校验（.github/scripts/verify-image.py）：registry 只校验
-      # manifest 本身，不校验它引用的 blob 是否存在，所以 buildx 报成功不等于镜像可用。
+      # manifest 本身，不校验它引用的 blob 是否存在，所以推送报成功不等于镜像可用。
       # 校验不过就按该组失败处理，让"推上去了但拉不到"在 CI 里直接红掉。
       - name: 构建并推送镜像
+        # 兜底：单次推层已有 timeout，这里防脚本整体异常挂死。
+        # 最坏 5 次 × 15 分钟 + 重试等待 3 分钟 ≈ 78 分钟，留余量到 90。
+        timeout-minutes: 90
         env:
           TAGS: ${{ steps.tags.outputs.tags }}
           ALIYUN_TAGS: ${{ steps.tags.outputs.aliyun_tags }}
@@ -627,10 +621,20 @@ jobs:
           IMAGE_TAG: ${{ steps.prep.outputs.image_tag }}
           BUILDKIT_PROGRESS: plain
           MAX_ATTEMPTS: '5'
-          RETRY_DELAYS: '30 120 300 600'
+          RETRY_DELAYS: '20 40 60 60'
+          # 单次 buildx build / skopeo copy 的硬超时（秒）。接收端假死时进程
+          # 不退也不报错，靠它把单次尝试强制打成非零，外层 retry 才有机会跑。
+          PUSH_TIMEOUT: '900'
         shell: bash
         run: |
           set -Eeuo pipefail
+
+          # 阿里云走 skopeo 从 GHCR 复制时需要在 runner 上安装；仅在要推阿里云时装。
+          # 用 ALIYUN_TAGS 是否非空判断，避免额外引入 env。
+          if [ -n "${ALIYUN_TAGS}" ] && ! command -v skopeo >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq skopeo
+          fi
 
           tags=()
           while IFS= read -r tag; do
@@ -649,23 +653,24 @@ jobs:
             exit 1
           fi
 
-          # 由每组的调用方在 push_group 之前赋值，这里给个空默认值避免 set -u 报错
-          ATTEST_ARGS=()
-          OUTPUT_ARGS=()
-
           # 基础镜像 blob 从 ghcr.io 拉，npm/ghcr 共享出口 IP 常撞 429。接入 GHA 层缓存：
           # 首次成功后基础镜像层落 actions cache，后续构建直接命中，不再反复拉 blob。
-          # scope 按分支隔离，避免不同分支的 Dockerfile 层串味；mode=max 连中间层一起缓存。
+          # scope 按分支隔离，避免不同分支的层串味；mode=max 连中间层一起缓存。
           CACHE_SCOPE="buildx-${GITHUB_REF_NAME}"
 
+          # 一次构建产出无 attestation 的 Docker schema2 多架构镜像，三家共用：
+          #   --provenance=false --sbom=false  不生成 attestation 描述符；
+          #   --output oci-mediatypes=false  固定 Docker manifest list，不是 OCI index。
+          # 用 --output 的 push=true 代替 --push，避免出现两个输出定义。
+          # timeout 让接收端假死（进程挂着不退出也不报错）变成非零退出，外层 retry 才触发。
           build() {
-            docker buildx build \
-              --push \
+            timeout --foreground --kill-after=30 "${PUSH_TIMEOUT}" \
+              docker buildx build \
               --pull \
               --cache-from "type=gha,scope=${CACHE_SCOPE}" \
               --cache-to "type=gha,scope=${CACHE_SCOPE},mode=max" \
-              "${ATTEST_ARGS[@]}" \
-              "${OUTPUT_ARGS[@]}" \
+              --provenance=false --sbom=false \
+              --output "type=image,push=true,oci-mediatypes=false" \
               --platform linux/amd64,linux/arm64 \
               "$@" \
               --label "org.opencontainers.image.title=${IMAGE_NAME}" \
@@ -674,6 +679,22 @@ jobs:
               --label "org.opencontainers.image.version=${IMAGE_TAG}" \
               --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
               .
+          }
+
+          # 从 GHCR 现成镜像复制到阿里云（仓库到仓库的 blob 传输，不重新构建）。
+          # --all 复制多架构全部平台；--format v2s2 保持 Docker schema2；
+          # --retry-times 处理接收端偶发失败；--authfile 复用 docker login 的凭据。
+          copy_aliyun() {
+            local src="$1"
+            shift
+            local tag
+            for tag in "$@"; do
+              timeout --foreground --kill-after=30 "${PUSH_TIMEOUT}" \
+                skopeo copy --all --format v2s2 \
+                --retry-times 3 --retry-delay 10 \
+                --authfile "${HOME}/.docker/config.json" \
+                "docker://${src}" "docker://${tag}" || return $?
+            done
           }
 
           # 回读该组每个 tag 在仓库里的实际状态；任一 tag 校验不过就返回非零。
@@ -699,27 +720,41 @@ jobs:
 
           read -r -a delays <<< "${RETRY_DELAYS}"
 
+          # 当前组的推送模式与目标，由 do_push 读取：
+          #   build —— 用 buildx 构建并推（GHCR / Docker Hub，或无 GHCR 源时的 ACR 兜底）
+          #   copy  —— 用 skopeo 从 COPY_SRC 复制到目标（ACR 的正常路径）
+          PUSH_MODE="build"
+          COPY_SRC=""
+          GROUP_TAGS=()
+          ghcr_source=""
+
+          do_push() {
+            local tag
+            if [ "${PUSH_MODE}" = "copy" ]; then
+              copy_aliyun "${COPY_SRC}" "${GROUP_TAGS[@]}" || return $?
+              return 0
+            fi
+            local tag_args=()
+            for tag in "${GROUP_TAGS[@]}"; do
+              tag_args+=(-t "${tag}")
+            done
+            build "${tag_args[@]}"
+          }
+
           # 单个目标组带重试地推送并回读校验。
           #   $1 标题，$2 期望的索引类型（docker|any），$3.. 纯 tag（不带 -t）。
-          # ATTEST_ARGS / OUTPUT_ARGS 由调用方设置。
           push_group() {
             local label="$1"
             local expect="$2"
             shift 2
-            local group_tags=("$@")
-            local tag_args=()
-            local tag
-
-            for tag in "${group_tags[@]}"; do
-              tag_args+=(-t "${tag}")
-            done
+            GROUP_TAGS=("$@")
 
             for attempt in $(seq 1 "${MAX_ATTEMPTS}"); do
               echo "::group::${label} 第 ${attempt}/${MAX_ATTEMPTS} 次"
               local status=0
-              build "${tag_args[@]}" || status=$?
+              do_push || status=$?
               if [ "${status}" -eq 0 ]; then
-                verify_group "${label}" "${expect}" "${group_tags[@]}" || status=$?
+                verify_group "${label}" "${expect}" "${GROUP_TAGS[@]}" || status=$?
               fi
               echo "::endgroup::"
 
@@ -740,8 +775,10 @@ jobs:
           }
 
           if [ "${#tags[@]}" -gt 0 ]; then
-            ATTEST_ARGS=()
-            OUTPUT_ARGS=()
+            # tags 里 ghcr.io 开头的即 GHCR 目标；阿里云的复制源取第一个 GHCR tag。
+            for t in "${tags[@]}"; do
+              case "${t}" in ghcr.io/*) ghcr_source="${t}"; break ;; esac
+            done
 
             # 这一组可能只有 GHCR、只有 Docker Hub，或两者都有，标题按实际目标拼
             group_label=""
@@ -750,12 +787,19 @@ jobs:
               if [ -n "${group_label}" ]; then group_label="${group_label} / Docker Hub"; else group_label="Docker Hub"; fi
             fi
             [ -n "${group_label}" ] || group_label="镜像仓库"
-            push_group "${group_label}（保留默认 attestation）" any "${tags[@]}"
+            PUSH_MODE="build"
+            push_group "${group_label}（Docker schema2，无 attestation）" any "${tags[@]}"
           fi
 
           if [ "${#aliyun_tags[@]}" -gt 0 ]; then
-            ATTEST_ARGS=(--provenance=false --sbom=false)
-            # 固定 Docker schema2，见上方注释：ACR 按 Docker v2 仓库使用，不能保证解析 OCI index
-            OUTPUT_ARGS=(--output "type=image,push=true,oci-mediatypes=false")
-            push_group "阿里云 ACR（Docker schema2，无 attestation）" docker "${aliyun_tags[@]}"
+            if [ -n "${ghcr_source}" ]; then
+              # 有 GHCR 现成镜像：skopeo 直接复制，不再 buildx 推层。
+              PUSH_MODE="copy"
+              COPY_SRC="${ghcr_source#docker://}"
+              push_group "阿里云 ACR（从 GHCR 复制）" docker "${aliyun_tags[@]}"
+            else
+              # 没勾 GHCR、没有可复制的源：退回 buildx 直接推 ACR（干净格式）。
+              PUSH_MODE="build"
+              push_group "阿里云 ACR（直接构建，无 GHCR 源）" docker "${aliyun_tags[@]}"
+            fi
           fi
