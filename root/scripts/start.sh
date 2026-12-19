@@ -24,4 +24,16 @@ for i in $(seq 1 50); do
   sleep 0.2
 done
 
-nohup /usr/bin/chrome --app="http://127.0.0.1:10101/?__cm_local=${CM_LOCAL_TOKEN}" > /dev/null 2>&1 &
+# Selkies 靠 X11 抓屏推流。ungoogled-chromium 在容器里若走 GPU 合成或选错 ozone
+# 后端，--app 窗口框架在、内容整片纯黑。manager 自己起窗口时（startManagerUI）在
+# DISPLAY 非空时会带 --ozone-platform=x11，这里补上同一套渲染参数：强制 X11 后端 +
+# 软件渲染 + 关闭共享内存，保证窗口内容能被 X11 捕获。参数经 /usr/bin/chrome 透传。
+nohup /usr/bin/chrome \
+  --ozone-platform=x11 \
+  --disable-gpu \
+  --disable-dev-shm-usage \
+  --no-first-run \
+  --no-default-browser-check \
+  --window-size=1280,800 \
+  --class=ChromiumManager \
+  --app="http://127.0.0.1:10101/?__cm_local=${CM_LOCAL_TOKEN}" > /dev/null 2>&1 &
