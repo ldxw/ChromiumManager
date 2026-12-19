@@ -24,16 +24,53 @@ for i in $(seq 1 50); do
   sleep 0.2
 done
 
-# Selkies 靠 X11 抓屏推流。ungoogled-chromium 在容器里若走 GPU 合成或选错 ozone
-# 后端，--app 窗口框架在、内容整片纯黑。manager 自己起窗口时（startManagerUI）在
-# DISPLAY 非空时会带 --ozone-platform=x11，这里补上同一套渲染参数：强制 X11 后端 +
-# 软件渲染 + 关闭共享内存，保证窗口内容能被 X11 捕获。参数经 /usr/bin/chrome 透传。
-nohup /usr/bin/chrome \
-  --ozone-platform=x11 \
-  --disable-gpu \
-  --disable-dev-shm-usage \
-  --no-first-run \
-  --no-default-browser-check \
-  --window-size=1280,800 \
-  --class=ChromiumManager \
-  --app="http://127.0.0.1:10101/?__cm_local=${CM_LOCAL_TOKEN}" > /dev/null 2>&1 &
+# Selkies 的 Xvfb 与本 autostart 并行启动，且客户端连上后会按
+# SELKIES_MANUAL_WIDTH/HEIGHT 重建 Xvfb。chrome 若连到旧的 X server，会在重建时被
+# 断开退出，表现为容器起来后只剩任务栏、没有管理窗口。dc66978 之前 manager 进程
+# 会晚一步起窗口（那时 X 已就绪）掩盖了这个问题，改成只由本脚本起窗口后暴露出来。
+# 这里等 X socket 就绪再启动，并常驻保活：窗口进程不在就重拉，覆盖 Xvfb 重建与
+# 偶发启动失败，不依赖单一根因。
+if [ -z "${DISPLAY:-}" ]; then
+  export DISPLAY=:1
+fi
+x_num="${DISPLAY#:}"
+x_num="${x_num%%.*}"
+for i in $(seq 1 100); do
+  [ -e "/tmp/.X11-unix/X${x_num}" ] && break
+  sleep 0.1
+done
+
+launch_manager_window() {
+  nohup /usr/bin/chrome \
+    --ozone-platform=x11 \
+    --disable-gpu \
+    --disable-dev-shm-usage \
+    --no-first-run \
+    --no-default-browser-check \
+    --window-size=1280,800 \
+    --class=ChromiumManager \
+    --app="http://127.0.0.1:10101/?__cm_local=${CM_LOCAL_TOKEN}" \
+    >> /config/data/chrome.log 2>&1 &
+}
+
+# 先拉起一次窗口，之后交给独立后台子 shell 每 3s 保活：进程没了就重拉。
+# 不依赖单一根因：Xvfb 重建把窗口断开、冷启动偶发失败、连到旧 X server 后退出，
+# 都会被这个循环兜住。保活放后台子 shell，start.sh 本身立即返回，不阻塞 autostart。
+launch_manager_window
+nohup bash -c '
+  while true; do
+    sleep 3
+    # 按进程名精确匹配 chrome（真实二进制 comm=chrome）；本保活进程 comm=bash，
+    # 不会被误判。用 pgrep -f 匹配命令行会匹配到本脚本自身，导致永远不重拉。
+    if ! pgrep -x chrome >/dev/null 2>&1; then
+      printf "%s chrome 窗口进程不存在，重新拉起\n" "$(date "+%F %T")" >> /config/data/chrome.log
+      nohup /usr/bin/chrome \
+        --ozone-platform=x11 --disable-gpu --disable-dev-shm-usage \
+        --no-first-run --no-default-browser-check --window-size=1280,800 \
+        --class=ChromiumManager \
+        --app="http://127.0.0.1:10101/?__cm_local=$1" \
+        >> /config/data/chrome.log 2>&1 &
+    fi
+  done
+' _ "$CM_LOCAL_TOKEN" >> /config/data/chrome.log 2>&1 &
+disown 2>/dev/null || true
