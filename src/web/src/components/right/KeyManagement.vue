@@ -224,14 +224,14 @@
       class="responsive-dialog"
       append-to-body
     >
-      <div class="url-dialog-body" v-loading="urlLoading">
+      <div v-loading="urlLoading" class="url-dialog-body">
         <el-alert type="info" :closable="false" show-icon class="url-alert">
           地址内含短期票据（非长期 key），到期或 manager
           重启后失效，需重新获取。复制即用，等同于一条 curl 下载地址。
         </el-alert>
         <div class="url-label">完整下载地址</div>
         <el-input v-model="downloadURL" readonly type="textarea" :rows="3" resize="none"></el-input>
-        <div class="url-meta" v-if="urlExpiresIn">有效期 {{ urlExpiresIn }}</div>
+        <div v-if="urlExpiresIn" class="url-meta">有效期 {{ urlExpiresIn }}</div>
       </div>
       <template #footer>
         <span class="dialog-footer">

@@ -7,14 +7,16 @@
         </template>
 
         <el-alert type="info" :closable="false" show-icon class="dp-tip">
-          ss / vmess / vless / trojan / hysteria2 / hy2 / tuic 这类加密协议需要本地数据面
-          （sing-box / Xray）转成 HTTP 入口才能给浏览器用。二进制默认不随包分发，按需一键下载到
+          ss / vmess / vless / trojan / hysteria2 / hy2 / tuic 这类加密协议需要本地数据面 （sing-box
+          / Xray）转成 HTTP 入口才能给浏览器用。二进制默认不随包分发，按需一键下载到
           DATA_DIR/bin。sing-box 与 Xray 均为 GPL-3.0 独立程序，不随默认镜像发布。
         </el-alert>
 
         <div class="dp-protocols">
           <span class="dp-label">支持协议</span>
-          <el-tag v-for="p in status.protocols" :key="p" size="small" class="dp-tag">{{ p }}</el-tag>
+          <el-tag v-for="p in status.protocols" :key="p" size="small" class="dp-tag">
+            {{ p }}
+          </el-tag>
         </div>
 
         <div v-for="eng in engines" :key="eng.key" class="dp-engine">
@@ -59,13 +61,16 @@
             clearable
             class="dp-version"
           ></el-input>
-          <span class="dp-version-tip">sing-box 如 1.14.4，Xray 如 26.11.9；留空自动取 GitHub 最新版。</span>
+          <span class="dp-version-tip">
+            sing-box 如 1.14.4，Xray 如 26.11.9；留空自动取 GitHub 最新版。
+          </span>
         </div>
 
         <div class="dp-download">
           <div class="dp-download-head">下载源</div>
           <div class="dp-download-tip">
-            默认按「直连 → 内置镜像」逐个尝试，哪个先通用哪个。填自定义镜像后只走它；填代理则查版本与下载都走该代理。
+            默认按「直连 →
+            内置镜像」逐个尝试，哪个先通用哪个。填自定义镜像后只走它；填代理则查版本与下载都走该代理。
           </div>
           <el-input
             v-model="downloadCfg.mirror"
@@ -80,8 +85,12 @@
             class="dp-download-input"
           ></el-input>
           <div class="dp-download-actions">
-            <el-button size="small" :loading="savingDownload" @click="onSaveDownload">保存下载源</el-button>
-            <span v-if="customMirrorApplied" class="dp-download-note">当前使用自定义镜像，内置镜像轮换已停用</span>
+            <el-button size="small" :loading="savingDownload" @click="onSaveDownload">
+              保存下载源
+            </el-button>
+            <span v-if="customMirrorApplied" class="dp-download-note">
+              当前使用自定义镜像，内置镜像轮换已停用
+            </span>
           </div>
         </div>
 
@@ -122,8 +131,7 @@ const engines = computed(() => [
   { key: 'xray', label: 'Xray-core', status: status.xray }
 ])
 
-const sourceText = (s) =>
-  ({ backend: '后台路径', env: '环境变量', bundled: '自装目录' })[s] || s
+const sourceText = (s) => ({ backend: '后台路径', env: '环境变量', bundled: '自装目录' })[s] || s
 
 const fetchStatus = async () => {
   try {
@@ -192,11 +200,11 @@ const onInstall = async (engine) => {
 
 const onUninstall = async (engine) => {
   try {
-    await ElMessageBox.confirm(
-      '卸载后将无法启动需要该引擎的加密协议代理，确认继续？',
-      '提示',
-      { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' }
-    )
+    await ElMessageBox.confirm('卸载后将无法启动需要该引擎的加密协议代理，确认继续？', '提示', {
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
   } catch (e) {
     return
   }

@@ -235,7 +235,8 @@ const rules = {
       validator: (rule, value, callback) => {
         // 标准代理要求 host:port，加密协议（ss/vmess 等）载荷是 base64/JSON，
         // 只校验 scheme + 非空载荷，具体结构交给数据面阶段处理
-        const pattern = /^(https?|socks4a?|socks5h?|ss|vmess|vless|trojan|hysteria2|hy2|tuic):\/\/.+/
+        const pattern =
+          /^(https?|socks4a?|socks5h?|ss|vmess|vless|trojan|hysteria2|hy2|tuic):\/\/.+/
         if (value && !pattern.test(value)) {
           callback(new Error('代理地址格式不正确'))
         } else {
