@@ -31,6 +31,72 @@ var builtinReleaseMirrors = []string{
 	"https://gh-proxy.com/",
 }
 
+// dataplaneRedacted 是回显代理/镜像 URL 时替换密码的哨兵。
+// 保存时遇到它沿用数据库里的原密码，避免用户打开设置不改直接保存把哨兵写回。
+const dataplaneRedacted = "****"
+
+// userinfoPassRange 返回 raw 中 userinfo 密码的字节区间 [start,end)。
+// 用字符串切片定位、与 url.Parse 一致地取 authority 内最后一个 @，字节级保留
+// （不解码也不重新编码），避免裸 @ 或 * 被改写成 %40/%2A。
+func userinfoPassRange(raw string) (int, int, bool) {
+	schemeEnd := strings.Index(raw, "//")
+	if schemeEnd < 0 {
+		return 0, 0, false
+	}
+	authStart := schemeEnd + 2
+	authEnd := len(raw)
+	for _, cut := range []string{"/", "?", "#"} {
+		if i := strings.Index(raw[authStart:], cut); i >= 0 && authStart+i < authEnd {
+			authEnd = authStart + i
+		}
+	}
+	at := strings.LastIndex(raw[authStart:authEnd], "@")
+	if at < 0 {
+		return 0, 0, false
+	}
+	at += authStart
+	colon := strings.Index(raw[authStart:at], ":") // first colon in userinfo separates username from password
+	if colon < 0 {
+		return 0, 0, false
+	}
+	return authStart + colon + 1, at, true
+}
+
+// redactDataplaneURL 把 URL userinfo 里的密码替换为哨兵，供后台回显，避免明文密码外泄。
+func redactDataplaneURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw
+	}
+	if _, ok := u.User.Password(); !ok {
+		return raw
+	}
+	start, end, ok := userinfoPassRange(raw)
+	if !ok {
+		return raw
+	}
+	return raw[:start] + dataplaneRedacted + raw[end:]
+}
+
+// restoreDataplaneSecret 保存时若新值密码是回显哨兵，则把旧值里的真实密码填回去。
+func restoreDataplaneSecret(newRaw, oldRaw string) string {
+	if newRaw == "" || oldRaw == "" {
+		return newRaw
+	}
+	newStart, newEnd, ok := userinfoPassRange(newRaw)
+	if !ok || newRaw[newStart:newEnd] != dataplaneRedacted {
+		return newRaw
+	}
+	oldStart, oldEnd, ok := userinfoPassRange(oldRaw)
+	if !ok {
+		return newRaw
+	}
+	return newRaw[:newStart] + oldRaw[oldStart:oldEnd] + newRaw[newEnd:]
+}
+
 // normalizeDataplaneMirror 校验并规范化自定义镜像前缀。
 // 空串表示清空、回落到内置镜像轮换。
 func normalizeDataplaneMirror(raw string) (string, string) {
@@ -130,19 +196,37 @@ func (d *socks5Dialer) dialContext(ctx context.Context, _, address string) (net.
 	if err != nil {
 		return nil, err
 	}
-	if err := d.handshake(conn, address); err != nil {
+	// 握手阶段的阻塞读不受 DialContext 的 ctx 约束：代理连上却不回包时，
+	// 靠 ctx 取消让 handshake 立即返回，避免下载永久卡死。
+	// 握手放到独立 goroutine，由主 goroutine 在「握手完成」与「ctx 取消」间
+	// 仲裁：只有决定返回 error 的路径才关 conn，返回的 conn 不会被后台关掉。
+	type hsResult struct{ err error }
+	hsCh := make(chan hsResult, 1)
+	go func() {
+		hsCh <- hsResult{err: d.handshake(conn, address)}
+	}()
+	select {
+	case res := <-hsCh:
+		if res.err != nil {
+			conn.Close()
+			return nil, res.err
+		}
+		return conn, nil
+	case <-ctx.Done():
 		conn.Close()
-		return nil, err
+		<-hsCh // 等握手 goroutine 因 conn 关闭而退出，避免残留。
+		return nil, ctx.Err()
 	}
-	return conn, nil
 }
 
 func (d *socks5Dialer) handshake(conn net.Conn, address string) error {
-	method := byte(0x00) // 无认证
+	// 有凭据时同时声明无认证与 username/password，由服务端择一；
+	// 无凭据则只声明无认证。两种情况下下面的 reply 处理都能接住。
+	methods := []byte{0x05, 0x01, 0x00}
 	if d.user != "" {
-		method = 0x02 // username/password
+		methods = []byte{0x05, 0x02, 0x00, 0x02}
 	}
-	if _, err := conn.Write([]byte{0x05, 0x01, method}); err != nil {
+	if _, err := conn.Write(methods); err != nil {
 		return err
 	}
 	reply := make([]byte, 2)
@@ -191,6 +275,9 @@ func (d *socks5Dialer) handshake(conn net.Conn, address string) error {
 	if _, err := io.ReadFull(conn, head); err != nil {
 		return err
 	}
+	if head[0] != 0x05 {
+		return fmt.Errorf("SOCKS5 CONNECT 回复版本无效: %d", head[0])
+	}
 	if head[1] != 0x00 {
 		return fmt.Errorf("SOCKS5 连接目标失败，reply=%d", head[1])
 	}
@@ -228,6 +315,9 @@ func (d *socks5Dialer) authUserPass(conn net.Conn) error {
 	reply := make([]byte, 2)
 	if _, err := io.ReadFull(conn, reply); err != nil {
 		return err
+	}
+	if reply[0] != 0x01 {
+		return fmt.Errorf("SOCKS5 认证回复版本无效: %d", reply[0])
 	}
 	if reply[1] != 0x00 {
 		return errors.New("SOCKS5 password authentication failed")

@@ -198,7 +198,8 @@ export const getDataplane = () => {
 }
 
 export const installDataplane = (data) => {
-  return request.post(`/install_dataplane`, data)
+  // 安装是同步下载（版本查询 + 多镜像串行 + 探活），远超全局 5s，单独放宽超时
+  return request.post(`/install_dataplane`, data, { timeout: 180000 })
 }
 
 export const uninstallDataplane = (data) => {

@@ -403,7 +403,9 @@ func buildV2rayTransport(netType, path, reqHost, serviceName, headerType string)
 		return tr
 
 	case t == "quic":
-		return map[string]any{"type": "quic"}
+		// sing-box 没有 quic 类型的 transport（QUIC 是出站协议，不是传输层），
+		// 生成它会让 sing-box check 拒绝配置。此处不产出 transport。
+		return nil
 
 	default:
 		return nil
@@ -1006,11 +1008,12 @@ func parseTrojan(scheme, mainPart string) (*proxyNode, error) {
 	reqHost := qfirst(qmap, "", "host")
 	path := qfirst(qmap, "", "path")
 	serviceName := qfirst(qmap, "", "serviceName", "service_name")
-	sec := strings.ToLower(strings.TrimSpace(qfirst(qmap, "tls", "security")))
-	pbk := strings.TrimSpace(qfirst(qmap, "", "pbk"))
-	sid := strings.TrimSpace(qfirst(qmap, "", "sid"))
+	// trojan 默认走 TLS；security 与 tls 两个键都可能携带模式值，显式 none 表示关闭。
+	sec := strings.ToLower(strings.TrimSpace(qfirst(qmap, "tls", "security", "tls")))
+	pbk := strings.TrimSpace(qfirst(qmap, "", "pbk", "publicKey"))
+	sid := strings.TrimSpace(qfirst(qmap, "", "sid", "shortId"))
 	tlsEnabled := sec != "none"
-	sni := qfirst(qmap, reqHost, "sni", "peer")
+	sni := qfirst(qmap, reqHost, "sni", "peer", "servername")
 	alpn := qfirst(qmap, "", "alpn")
 	fp := qfirst(qmap, "", "fp")
 	insecure := qbool(qmap, false, "insecure", "allowInsecure", "allow_insecure", "skip-cert-verify")
@@ -1022,8 +1025,13 @@ func parseTrojan(scheme, mainPart string) (*proxyNode, error) {
 		"server_port": port,
 		"password":    password,
 	}
+	// 与 VLESS 一致：带 pbk 即视为 Reality，不必显式写 security=reality；
+	// 显式声明 reality 但缺 pbk 则无效。
 	realityPbk := ""
-	if sec == "reality" {
+	if sec == "reality" || pbk != "" {
+		if pbk == "" {
+			return nil, fmt.Errorf("trojan:// Reality 模式缺少 pbk 公钥参数")
+		}
 		realityPbk = pbk
 	}
 	if tlsCfg := buildTLSConfig(tlsEnabled, host, sni, insecure, alpn, fp, realityPbk, sid); tlsCfg != nil {
@@ -1172,7 +1180,9 @@ func parseHTTPOrSocks(scheme, mainPart string) (*proxyNode, error) {
 	var outbound map[string]any
 	if scheme == "socks4" || scheme == "socks4a" || scheme == "socks5" || scheme == "socks5h" {
 		ver := "5"
-		if scheme == "socks4" || scheme == "socks4a" {
+		if scheme == "socks4" {
+			ver = "4"
+		} else if scheme == "socks4a" {
 			ver = "4a"
 		}
 		outbound = map[string]any{

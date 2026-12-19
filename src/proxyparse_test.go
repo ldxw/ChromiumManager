@@ -70,7 +70,7 @@ func TestParseProxyURLProtocols(t *testing.T) {
 		{
 			name: "socks4", url: "socks4://1.2.3.4:1080",
 			wantScheme: "socks4", wantHost: "1.2.3.4", wantPort: 1080, wantEngine: "sing-box", wantType: "socks",
-			check: func(t *testing.T, n *proxyNode) { assertEq(t, n.Outbound, "version", "4a") },
+			check: func(t *testing.T, n *proxyNode) { assertEq(t, n.Outbound, "version", "4") },
 		},
 		{
 			name: "socks4a with user", url: "socks4a://user@1.2.3.4:1080",
@@ -214,6 +214,27 @@ func TestParseProxyURLProtocols(t *testing.T) {
 			},
 		},
 		{
+			// host 是 IP，SNI 只能来自 servername 别名（对齐 VLESS）。
+			name: "trojan servername alias", url: "trojan://passwd@1.2.3.4:443?servername=custom.example.com",
+			wantScheme: "trojan", wantHost: "1.2.3.4", wantPort: 443, wantEngine: "sing-box", wantType: "trojan",
+			check: func(t *testing.T, n *proxyNode) {
+				tls := assertSubMap(t, n.Outbound, "tls")
+				assertEq(t, tls, "server_name", "custom.example.com")
+			},
+		},
+		{
+			// pbk 别名 + 省略 security：应与显式 security=reality 等价（对齐 VLESS）。
+			name: "trojan reality publicKey alias", url: "trojan://passwd@trojan.example.com:443?publicKey=PUBLICKEY123&shortId=abcdef&fp=chrome",
+			wantScheme: "trojan", wantHost: "trojan.example.com", wantPort: 443, wantEngine: "sing-box", wantType: "trojan",
+			check: func(t *testing.T, n *proxyNode) {
+				tls := assertSubMap(t, n.Outbound, "tls")
+				reality := assertSubMap(t, tls, "reality")
+				assertEq(t, reality, "enabled", true)
+				assertEq(t, reality, "public_key", "PUBLICKEY123")
+				assertEq(t, reality, "short_id", "abcdef")
+			},
+		},
+		{
 			name: "hysteria2", url: "hysteria2://passwd@hy.example.com:443?sni=hy.example.com&alpn=h3&upmbps=100&downmbps=200",
 			wantScheme: "hysteria2", wantHost: "hy.example.com", wantPort: 443, wantEngine: "sing-box", wantType: "hysteria2",
 			check: func(t *testing.T, n *proxyNode) {
@@ -241,6 +262,16 @@ func TestParseProxyURLProtocols(t *testing.T) {
 				assertEq(t, n.Outbound, "congestion_control", "bbr")
 				assertEq(t, n.Outbound, "udp_relay_mode", "native")
 				assertSubMap(t, n.Outbound, "tls")
+			},
+		},
+		{
+			// trojan 的 tls=none 必须被读取，明文 trojan 不能被强制加 TLS。
+			name: "trojan tls=none disables TLS", url: "trojan://passwd@trojan.example.com:443?tls=" + "none",
+			wantScheme: "trojan", wantHost: "trojan.example.com", wantPort: 443, wantEngine: "sing-box", wantType: "trojan",
+			check: func(t *testing.T, n *proxyNode) {
+				if _, ok := n.Outbound["tls"]; ok {
+					t.Fatalf("tls=none 时不应生成 tls 字段，实际=%v", n.Outbound["tls"])
+				}
 			},
 		},
 	}
@@ -296,6 +327,7 @@ func TestParseProxyURLErrors(t *testing.T) {
 		{"ss unknown method", ssBadMethodB64},
 		{"vless missing at", "vless://1.2.3.4:443?encryption=none"},
 		{"vless reality without pbk", "vless://uuid@1.2.3.4:443?security=reality&type=tcp"},
+		{"trojan reality without pbk", "trojan://passwd@example.com:443?security=reality&type=tcp"},
 		{"trojan empty password", "trojan://@1.2.3.4:443"},
 	}
 	for _, c := range cases {
@@ -328,5 +360,15 @@ func TestURLUnquoteKeepsPlus(t *testing.T) {
 	}
 	if strings.Contains(urlUnquote("a+b"), " ") {
 		t.Fatalf("urlUnquote 不应把 + 变成空格")
+	}
+}
+
+func TestBuildV2rayTransportNoQuic(t *testing.T) {
+	// sing-box 没有 quic 类型的 transport（QUIC 是出站协议，不是传输层），
+	// 生成它会让 sing-box check 拒绝配置，必须返回 nil 表示不产出 transport。
+	for _, net := range []string{"quic", "QUIC"} {
+		if got := buildV2rayTransport(net, "", "", "", ""); got != nil {
+			t.Fatalf("buildV2rayTransport(%q) 应返回 nil，实际=%v", net, got)
+		}
 	}
 }

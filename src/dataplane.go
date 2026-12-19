@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -42,9 +43,13 @@ const (
 	maxBinaryDownloadBytes = 120 << 20 // 120MB，防止异常响应把内存吃光
 )
 
+// 解压后单文件上限，防 gzip/zip 解压炸弹。用变量便于测试临时调小。
+var maxExtractedBinBytes int64 = 256 << 20
+
 var (
 	errDataplaneNotInstalled = errors.New("数据面二进制未安装")
 	versionRe                = regexp.MustCompile(`\bv?(\d+\.\d+\.\d+(?:[.-][0-9A-Za-z]+)*)\b`)
+	validateSeq              atomic.Uint64
 )
 
 // dataplaneStatus 是后台展示的单个引擎状态。
@@ -91,7 +96,7 @@ func resolveBin(engine string) (string, string) {
 }
 
 var scrubbedEnvPrefixes = []string{
-	"ADMIN_", "MCP_", "CDP_", "VNC_", "RDP_", "MANAGER_INTERNAL_", "FP_VNC_",
+	"ADMIN_", "MCP_", "CDP_", "VNC_", "RDP_", "MANAGER_INTERNAL_", "FP_VNC_", "CM_",
 }
 
 // scrubbedEnv 剔除凭据类环境变量再交给子进程，避免数据面二进制读到来宾凭据。
@@ -271,9 +276,12 @@ func extractFromTarGz(data []byte, want string) ([]byte, error) {
 		if hdr.Typeflag != tar.TypeReg || filepath.Base(hdr.Name) != want {
 			continue
 		}
-		out, err := io.ReadAll(tr)
+		out, err := io.ReadAll(io.LimitReader(tr, maxExtractedBinBytes+1))
 		if err != nil {
 			return nil, fmt.Errorf("提取 %s 失败: %w", want, err)
+		}
+		if int64(len(out)) > maxExtractedBinBytes {
+			return nil, fmt.Errorf("解压出的 %s 超过 %dMB 上限", want, maxExtractedBinBytes>>20)
 		}
 		return out, nil
 	}
@@ -295,10 +303,13 @@ func extractFromZip(data []byte, want string) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("打开 %s 失败: %w", base, err)
 		}
-		out, err := io.ReadAll(rc)
+		out, err := io.ReadAll(io.LimitReader(rc, maxExtractedBinBytes+1))
 		rc.Close()
 		if err != nil {
 			return nil, fmt.Errorf("提取 %s 失败: %w", base, err)
+		}
+		if int64(len(out)) > maxExtractedBinBytes {
+			return nil, fmt.Errorf("解压出的 %s 超过 %dMB 上限", base, maxExtractedBinBytes>>20)
 		}
 		return out, nil
 	}
@@ -315,15 +326,8 @@ func extractBinary(engine string, data []byte) ([]byte, error) {
 	return extractFromTarGz(data, singboxEngine)
 }
 
-// atomicReplace 把已在同目录的临时文件原子替换到目标；Windows 上目标存在时先删除。
+// atomicReplace 把已在同目录的临时文件原子替换到目标。
 func atomicReplace(tmpPath, dest string) error {
-	if runtime.GOOS == "windows" {
-		if _, err := os.Stat(dest); err == nil {
-			if err := os.Remove(dest); err != nil {
-				return err
-			}
-		}
-	}
 	return os.Rename(tmpPath, dest)
 }
 
@@ -459,11 +463,13 @@ func checkConfig(engine, cfgPath string) error {
 // ---- 中继生命周期 ----
 
 type dataPlaneRelay struct {
-	cmd        *exec.Cmd
-	port       int
-	cfgPath    string
-	engine     string
-	done       chan struct{}
+	cmd     *exec.Cmd
+	port    int
+	cfgPath string
+	engine  string
+	// exitCh 在 cmd.Wait() 返回后关闭，是判断进程是否已退出的唯一可靠信号。
+	// cmd.ProcessState 在 Wait() 之前恒为 nil，不能用于提前退出检测。
+	exitCh     chan struct{}
 	mu         sync.Mutex
 	stderrTail []string
 }
@@ -479,6 +485,8 @@ func allocateLoopbackPort() (int, error) {
 
 func (r *dataPlaneRelay) drainStderr(rc io.Reader) {
 	scanner := bufio.NewScanner(rc)
+	// 默认 64KB 单行上限太小，二进制输出超长行会让扫描静默停止。
+	scanner.Buffer(make([]byte, 0, 4096), 1<<20)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
@@ -509,8 +517,10 @@ func (r *dataPlaneRelay) waitReady(timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	addr := net.JoinHostPort("127.0.0.1", fmt.Sprintf("%d", r.port))
 	for time.Now().Before(deadline) {
-		if r.cmd.ProcessState != nil && r.cmd.ProcessState.Exited() {
+		select {
+		case <-r.exitCh:
 			return fmt.Errorf("中继进程提前退出 (%s)", r.stderrSummary())
+		default:
 		}
 		conn, err := net.DialTimeout("tcp", addr, 250*time.Millisecond)
 		if err == nil {
@@ -523,11 +533,16 @@ func (r *dataPlaneRelay) waitReady(timeout time.Duration) error {
 }
 
 func (r *dataPlaneRelay) stop() {
-	if r.cmd.Process != nil && (r.cmd.ProcessState == nil || !r.cmd.ProcessState.Exited()) {
-		r.cmd.Process.Kill()
+	if r.cmd.Process != nil {
 		select {
-		case <-r.done:
-		case <-time.After(2 * time.Second):
+		case <-r.exitCh:
+			// 进程已退出，无需 kill。
+		default:
+			r.cmd.Process.Kill()
+			select {
+			case <-r.exitCh:
+			case <-time.After(2 * time.Second):
+			}
 		}
 	}
 	os.Remove(r.cfgPath)
@@ -567,20 +582,22 @@ func startDataPlaneRelay(raw string, seed int32) (string, func(), error) {
 		return "", nil, err
 	}
 
-	relay := &dataPlaneRelay{cmd: cmd, port: port, cfgPath: cfgPath, engine: engine, done: make(chan struct{})}
+	relay := &dataPlaneRelay{cmd: cmd, port: port, cfgPath: cfgPath, engine: engine, exitCh: make(chan struct{})}
 	go relay.drainStderr(stderr)
 	if err := cmd.Start(); err != nil {
 		os.Remove(cfgPath)
 		return "", nil, fmt.Errorf("启动中继失败: %w", err)
 	}
+	// Wait 必须在 Start 后立即启动：它既回收子进程避免僵尸，又关闭 exitCh
+	// 作为进程退出的唯一可靠信号，供 waitReady/stop 判断。
+	go func() {
+		cmd.Wait()
+		close(relay.exitCh)
+	}()
 	if err := relay.waitReady(4500 * time.Millisecond); err != nil {
 		relay.stop()
 		return "", nil, err
 	}
-	go func() {
-		cmd.Wait()
-		close(relay.done)
-	}()
 
 	var once sync.Once
 	cleanup := func() { once.Do(relay.stop) }
@@ -608,11 +625,15 @@ func validateProxyDataPlane(raw string) error {
 		// 二进制未装时沿用语法校验，不算保存失败。
 		return nil
 	}
-	cfgPath := filepath.Join(dataDir, "relay", "validate.json")
+	// 每个并发保存请求用唯一路径，避免 A 的配置覆盖 / defer 删除 B 正在校验的文件。
+	cfgName := fmt.Sprintf("validate-%d-%d-%d.json", os.Getpid(), time.Now().UnixNano(), validateSeq.Add(1))
+	cfgPath := filepath.Join(dataDir, "relay", cfgName)
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0700); err != nil {
+		log.Printf("[DataPlane] 跳过校验（无法建配置目录）: %v", err)
 		return nil
 	}
 	if err := writeMCPEncKeyFile(cfgPath, cfg); err != nil {
+		log.Printf("[DataPlane] 跳过校验（写配置失败）: %v", err)
 		return nil
 	}
 	defer os.Remove(cfgPath)

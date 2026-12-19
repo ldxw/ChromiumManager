@@ -107,13 +107,15 @@ const versionInput = ref('')
 const errorMsg = ref('')
 const savingDownload = ref(false)
 const downloadCfg = reactive({ mirror: '', proxy: '' })
+// 后端已生效的镜像（仅在读取/保存成功后更新）；输入框的值不算已生效。
+const appliedMirror = ref('')
 const loading = reactive({ 'sing-box': false, xray: false })
 const status = reactive({
   protocols: [],
   'sing-box': { installed: false, version: '', path: '', source: '' },
   xray: { installed: false, version: '', path: '', source: '' }
 })
-const customMirrorApplied = computed(() => !!downloadCfg.mirror.trim())
+const customMirrorApplied = computed(() => !!appliedMirror.value.trim())
 
 const engines = computed(() => [
   { key: 'sing-box', label: 'sing-box', status: status['sing-box'] },
@@ -126,24 +128,29 @@ const sourceText = (s) =>
 const fetchStatus = async () => {
   try {
     const res = await getDataplane()
-    if (!res) return
+    if (!res) return false
     status.protocols = res.protocols || []
     // 后端 key 是 singbox（无连字符），前端展示用 sing-box。
     if (res.singbox) status['sing-box'] = res.singbox
     if (res.xray) status.xray = res.xray
+    return true
   } catch (err) {
-    errorMsg.value = '读取状态失败：' + (err?.message || err)
+    if (!err?.silent) errorMsg.value = '读取状态失败：' + (err?.message || err)
+    return false
   }
 }
 
 const fetchDownload = async () => {
   try {
     const res = await getDataplaneDownload()
-    if (!res) return
+    if (!res) return false
     downloadCfg.mirror = res.mirror || ''
     downloadCfg.proxy = res.proxy || ''
+    appliedMirror.value = res.mirror || ''
+    return true
   } catch (err) {
-    errorMsg.value = '读取下载源失败：' + (err?.message || err)
+    if (!err?.silent) errorMsg.value = '读取下载源失败：' + (err?.message || err)
+    return false
   }
 }
 
@@ -151,14 +158,18 @@ const onSaveDownload = async () => {
   errorMsg.value = ''
   savingDownload.value = true
   try {
-    await setDataplaneDownload({
+    const res = await setDataplaneDownload({
       mirror: downloadCfg.mirror.trim(),
       proxy: downloadCfg.proxy.trim()
     })
-    await fetchDownload()
+    if (res) {
+      downloadCfg.mirror = res.mirror || ''
+      downloadCfg.proxy = res.proxy || ''
+      appliedMirror.value = res.mirror || ''
+    }
     ElMessage.success('下载源已保存')
   } catch (err) {
-    errorMsg.value = '保存下载源失败：' + (err?.message || err)
+    if (!err?.silent) errorMsg.value = '保存下载源失败：' + (err?.message || err)
   } finally {
     savingDownload.value = false
   }
@@ -169,11 +180,11 @@ const onInstall = async (engine) => {
   loading[engine] = true
   try {
     const version = versionInput.value.trim()
-    await installDataplane(version ? { engine, version } : { engine })
+    const res = await installDataplane(version ? { engine, version } : { engine })
+    if (res?.status) status[engine === 'xray' ? 'xray' : 'sing-box'] = res.status
     ElMessage.success((engine === 'xray' ? 'Xray' : 'sing-box') + ' 安装成功')
-    await fetchStatus()
   } catch (err) {
-    errorMsg.value = '安装失败：' + (err?.message || err)
+    if (!err?.silent) errorMsg.value = '安装失败：' + (err?.message || err)
   } finally {
     loading[engine] = false
   }
@@ -192,11 +203,11 @@ const onUninstall = async (engine) => {
   errorMsg.value = ''
   loading[engine] = true
   try {
-    await uninstallDataplane({ engine })
+    const res = await uninstallDataplane({ engine })
+    if (res?.status) status[engine === 'xray' ? 'xray' : 'sing-box'] = res.status
     ElMessage.success('已卸载')
-    await fetchStatus()
   } catch (err) {
-    errorMsg.value = '卸载失败：' + (err?.message || err)
+    if (!err?.silent) errorMsg.value = '卸载失败：' + (err?.message || err)
   } finally {
     loading[engine] = false
   }
