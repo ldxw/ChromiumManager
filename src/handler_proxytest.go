@@ -28,10 +28,10 @@ func proxyTestURL() string {
 	return defaultProxyTestURL
 }
 
-// proxyTestHTTPClient 构造用该代理发请求的 client，返回 cleanup。
+// proxyOutboundClient 构造经该代理发请求的 http.Client，返回 cleanup。
 // 加密协议走数据面中继转成的本地 HTTP 入口；标准协议直接交给 dataplaneHTTPClient
 // （它已支持 http/https 的 userinfo 认证与 socks5/socks5h 的 RFC1929 认证）。
-func proxyTestHTTPClient(raw string, seed int32) (*http.Client, func(), error) {
+func proxyOutboundClient(raw string, seed int32, timeout time.Duration) (*http.Client, func(), error) {
 	raw = strings.TrimSpace(raw)
 	if needsDataPlane(proxySchemeOf(raw)) {
 		relayURL, cleanup, err := startDataPlaneRelay(raw, seed)
@@ -45,7 +45,7 @@ func proxyTestHTTPClient(raw string, seed int32) (*http.Client, func(), error) {
 		}
 		client := &http.Client{
 			Transport: &http.Transport{Proxy: http.ProxyURL(u)},
-			Timeout:   proxyTestTimeout,
+			Timeout:   timeout,
 		}
 		return client, cleanup, nil
 	}
@@ -53,8 +53,13 @@ func proxyTestHTTPClient(raw string, seed int32) (*http.Client, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	client.Timeout = proxyTestTimeout
+	client.Timeout = timeout
 	return client, func() {}, nil
+}
+
+// proxyTestHTTPClient 是测速用的 client（固定超时）。
+func proxyTestHTTPClient(raw string, seed int32) (*http.Client, func(), error) {
+	return proxyOutboundClient(raw, seed, proxyTestTimeout)
 }
 
 // parseProxyTestIP 从测速响应里提取出口 IP。支持常见 JSON 字段，
@@ -78,6 +83,33 @@ func parseProxyTestIP(body []byte) string {
 		s = s[:120]
 	}
 	return s
+}
+
+// updateProxyGeoFields 把检测到的出口信息写回代理记录。出口 IP 每次覆盖（可能换节点）；
+// 语言/时区/位置只在原值为空时补齐，避免冲掉用户手动填写的值。
+func updateProxyGeoFields(rawID int64, ip, lang, timezone, location string) {
+	var curIP, curLang, curTZ, curLoc string
+	if err := db.QueryRow("SELECT ip, lang, timezone, location FROM proxies WHERE id=?", rawID).
+		Scan(&curIP, &curLang, &curTZ, &curLoc); err != nil {
+		if ip != "" {
+			curIP = ip
+		}
+	} else if ip != "" {
+		curIP = ip
+	}
+	if lang != "" && curLang == "" {
+		curLang = lang
+	}
+	if timezone != "" && curTZ == "" {
+		curTZ = timezone
+	}
+	if location != "" && curLoc == "" {
+		curLoc = location
+	}
+	if _, err := db.Exec("UPDATE proxies SET ip=?, lang=?, timezone=?, location=?, updated_at=? WHERE id=?",
+		curIP, curLang, curTZ, curLoc, time.Now().UnixMilli(), rawID); err != nil {
+		log.Printf("[ProxyTest] 写回出口信息失败 (proxyID=%d): %v", rawID, err)
+	}
 }
 
 func testProxy(w http.ResponseWriter, r *http.Request) {
@@ -130,14 +162,15 @@ func testProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := parseProxyTestIP(data)
-	// 检测拿到的出口 IP 写回代理记录，列表的 IP 列即可持久显示，
-	// 不必依赖添加时的 geojs 探测（socks5/加密协议那次探测常失败导致列为空）。
-	if ip != "" {
-		if _, err := db.Exec("UPDATE proxies SET ip=?, updated_at=? WHERE id=?", ip, time.Now().UnixMilli(), rawID); err != nil {
-			log.Printf("[ProxyTest] 写回出口 IP 失败 (proxyID=%d): %v", rawID, err)
-		}
+	// 顺带用同一出口探测语言/时区/位置，一并写回代理记录，列表的语言/时区/位置
+	// 列与新建配置继承的代理字段就能保持一致。探测失败不影响本次测速结果。
+	timezone, lang, geoIP, location := fetchProxyGeo(client, proxyGeoFetchTimeout)
+	if ip == "" {
+		ip = geoIP
 	}
+	updateProxyGeoFields(rawID, ip, lang, timezone, location)
 	writeJSON(w, Response[any]{Code: 200, Message: "success", Data: map[string]any{
 		"ok": true, "ip": ip, "latencyMs": latency, "httpStatus": resp.StatusCode,
+		"lang": lang, "timezone": timezone, "location": location,
 	}})
 }

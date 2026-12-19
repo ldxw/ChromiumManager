@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
-	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -36,58 +39,103 @@ var countryToLang = map[string]string{
 	"TJ": "tg-Cyrl-TJ", "TM": "tk-TM", "UZ": "uz-Latn-UZ", "MN": "mn-Mong", "RW": "rw-RW",
 }
 
+const (
+	proxyGeoURLDefault   = "https://get.geojs.io/v1/ip/geo.json"
+	proxyGeoURLEnv       = "PROXY_GEO_URL"
+	proxyGeoFetchTimeout = 8 * time.Second
+	proxyGeoMaxBody      = 64 << 10
+)
+
+func proxyGeoURL() string {
+	if v := strings.TrimSpace(os.Getenv(proxyGeoURLEnv)); v != "" {
+		return v
+	}
+	return proxyGeoURLDefault
+}
+
+// parseProxyGeoJSON 解析 geojs 风格的出口信息响应，返回时区 / 语言 / 出口 IP / 位置。
+func parseProxyGeoJSON(body []byte) (timezone, lang, ip, location string) {
+	var result struct {
+		Timezone    string `json:"timezone"`
+		CountryCode string `json:"country_code"`
+		IP          string `json:"ip"`
+		Latitude    string `json:"latitude"`
+		Longitude   string `json:"longitude"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return "", "", "", ""
+	}
+	timezone = result.Timezone
+	ip = result.IP
+	if result.Latitude != "" && result.Longitude != "" {
+		location = result.Latitude + "," + result.Longitude
+	}
+	if result.CountryCode != "" {
+		if mapped, ok := countryToLang[result.CountryCode]; ok {
+			lang = mapped
+		} else {
+			lang = "en-US"
+		}
+	}
+	return timezone, lang, ip, location
+}
+
+// fetchProxyGeo 经已配置好代理的 client 请求地理信息接口。失败返回空串。
+func fetchProxyGeo(client *http.Client, timeout time.Duration) (timezone, lang, ip, location string) {
+	if client == nil {
+		return "", "", "", ""
+	}
+	if timeout <= 0 {
+		timeout = proxyGeoFetchTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, proxyGeoURL(), nil)
+	if err != nil {
+		return "", "", "", ""
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Printf("[GeoProbe] 请求失败: %v", err)
+		return "", "", "", ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", "", ""
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, proxyGeoMaxBody))
+	if err != nil {
+		return "", "", "", ""
+	}
+	return parseProxyGeoJSON(body)
+}
+
+// fetchLocationInfoByURL 用给定代理 URL 探测出口的时区 / 语言 / IP / 位置。
+// 标准协议与加密协议统一走 proxyOutboundClient：加密协议经数据面中继转成 HTTP 入口，
+// 二进制未装或探测失败时直接返回空串。
+func fetchLocationInfoByURL(proxyURLStr string, seed int32) (timezone, lang, ip, location string) {
+	proxyURLStr = strings.TrimSpace(proxyURLStr)
+	if proxyURLStr == "" {
+		return "", "", "", ""
+	}
+	client, cleanup, err := proxyOutboundClient(proxyURLStr, seed, proxyGeoFetchTimeout)
+	if err != nil {
+		if !errors.Is(err, errDataplaneNotInstalled) {
+			log.Printf("[GeoProbe] 构建代理连接失败: %v", err)
+		}
+		return "", "", "", ""
+	}
+	defer cleanup()
+	return fetchProxyGeo(client, proxyGeoFetchTimeout)
+}
+
+// fetchLocationInfo 用指定代理探测出口的时区 / 语言 / IP / 位置（URL 从库中读取）。
 func fetchLocationInfo(proxyRawID int64) (timezone, lang, ip, location string) {
 	var proxyURLStr string
 	if proxyRawID > 0 {
 		db.QueryRow("SELECT url FROM proxies WHERE id=?", proxyRawID).Scan(&proxyURLStr)
 	}
-	client := &http.Client{Timeout: 10 * time.Second}
-
-	if proxyURLStr != "" {
-		// 标准库的 Transport 只认 socks5 scheme，socks5h 是 Chromium 那边的写法，
-		// 检测时归一成 socks5（两者都是把域名交给代理解析）。
-		if strings.HasPrefix(proxyURLStr, "socks5h://") {
-			proxyURLStr = "socks5://" + strings.TrimPrefix(proxyURLStr, "socks5h://")
-		}
-		if !strings.HasPrefix(proxyURLStr, "http://") && !strings.HasPrefix(proxyURLStr, "https://") && !strings.HasPrefix(proxyURLStr, "socks5://") {
-			proxyURLStr = "http://" + proxyURLStr
-		}
-		if pURL, err := url.Parse(proxyURLStr); err == nil {
-			client.Transport = &http.Transport{Proxy: http.ProxyURL(pURL)}
-		}
-	}
-
-	req, _ := http.NewRequest("GET", "https://get.geojs.io/v1/ip/geo.json", nil)
-	resp, err := client.Do(req)
-	if err != nil {
-		log.Printf("[GeoJS] request failed (proxyID=%d): %v", proxyRawID, err)
-		return "", "", "", ""
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == 200 {
-		var result struct {
-			Timezone    string `json:"timezone"`
-			CountryCode string `json:"country_code"`
-			IP          string `json:"ip"`
-			Latitude    string `json:"latitude"`
-			Longitude   string `json:"longitude"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&result); err == nil {
-			timezone = result.Timezone
-			ip = result.IP
-			if result.Latitude != "" && result.Longitude != "" {
-				location = result.Latitude + "," + result.Longitude
-			}
-			if mapped, ok := countryToLang[result.CountryCode]; ok {
-				lang = mapped
-			} else {
-				lang = "en-US"
-			}
-			return timezone, lang, ip, location
-		}
-	}
-	return "", "", "", ""
+	return fetchLocationInfoByURL(proxyURLStr, int32(proxyRawID))
 }
 
 func getProxies(w http.ResponseWriter, r *http.Request) {
@@ -209,9 +257,8 @@ func addProxy(w http.ResponseWriter, r *http.Request) {
 	rowID, _ := res.LastInsertId()
 	p.ID = encodeID(rowID)
 
-	// Fetch location info: 加密协议没有可解析的明文 host，探测必失败且卡满 10s 超时；
-	// 数据面未接入前也测不了出口 IP，直接跳过。
-	if p.Lang == "" && p.Timezone == "" && p.Location == "" && !needsDataPlane(proxySchemeOf(p.URL)) {
+	// 探测语言/时区/位置/出口 IP。加密协议经数据面中继探测，二进制未装时快速返回空。
+	if p.Lang == "" && p.Timezone == "" && p.Location == "" {
 		if tz, lang, ip, loc := fetchLocationInfo(rowID); tz != "" {
 			p.Timezone = tz
 			p.Lang = lang
@@ -256,9 +303,10 @@ func updateProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Fetch location info: 加密协议没有可解析的明文 host，探测必失败且卡满 10s 超时。
-	if p.Lang == "" && p.Timezone == "" && p.Location == "" && !needsDataPlane(proxySchemeOf(p.URL)) {
-		if tz, lang, ip, loc := fetchLocationInfo(rawID); tz != "" {
+	// 探测语言/时区/位置/出口 IP。加密协议经数据面中继探测，二进制未装时快速返回空。
+	// 用合并后的新 URL 探测，改主机/改凭据时拿到的才是新出口的信息。
+	if p.Lang == "" && p.Timezone == "" && p.Location == "" {
+		if tz, lang, ip, loc := fetchLocationInfoByURL(p.URL, int32(rawID)); tz != "" {
 			p.Timezone = tz
 			p.Lang = lang
 			p.IP = ip

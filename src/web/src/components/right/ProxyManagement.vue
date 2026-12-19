@@ -121,8 +121,32 @@
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12">
-            <el-form-item label="代理地址" prop="url">
-              <el-input v-model="form.url" placeholder="请输入代理地址"></el-input>
+            <el-form-item prop="url">
+              <template #label>
+                <span class="label-with-help">
+                  代理地址
+                  <el-tooltip placement="top" effect="dark" trigger="click" :show-after="0">
+                    <template #content>
+                      <div class="proxy-scheme-tip">
+                        <p>
+                          <b>标准协议：</b>
+                          http、https、socks4、socks4a、socks5、socks5h，可直接用。
+                        </p>
+                        <p>
+                          <b>加密协议：</b>
+                          ss、vmess、vless、trojan、hysteria2、hy2、tuic，需先在下方「数据面」安装
+                          sing-box / Xray，否则只能保存、启动时会提示先安装。
+                        </p>
+                      </div>
+                    </template>
+                    <el-icon class="help-icon"><QuestionFilled /></el-icon>
+                  </el-tooltip>
+                </span>
+              </template>
+              <el-input
+                v-model="form.url"
+                placeholder="如 http://127.0.0.1:7890 或 socks5://user:pass@host:1080"
+              ></el-input>
             </el-form-item>
           </el-col>
         </el-row>
@@ -191,7 +215,7 @@ import { ElMessage, ElMessageBox, ElLoading, ElDialog } from 'element-plus'
 import { getProxies, getProxy, addProxy, updateProxy, deleteProxy, testProxy } from '@/api'
 import { languages, timezones } from '@/utils/constants'
 import { openMapPicker, viewMapLocation } from '@/utils/mapPicker'
-import { Location } from '@element-plus/icons-vue'
+import { Location, QuestionFilled } from '@element-plus/icons-vue'
 import { useBreakpoint } from '@/utils/useBreakpoint'
 import DataPlaneManagement from './DataPlaneManagement.vue'
 
@@ -371,11 +395,13 @@ const onTestClick = async (row) => {
     const res = await testProxy(row._id)
     const data = res || {}
     if (data.ok) {
+      const geo = [data.lang, data.timezone].filter(Boolean).join(' / ')
       ElMessage.success(
-        `检测通过 · 出口 IP ${data.ip || '未知'} · 耗时 ${data.latencyMs ?? '?'} ms`
+        `检测通过 · 出口 IP ${data.ip || '未知'}${geo ? ' · ' + geo : ''} · 耗时 ${data.latencyMs ?? '?'} ms`
       )
-      // 后端已把出口 IP 写回记录，刷新列表让 IP 列持久显示（含 s5 代理）
+      // 后端已把出口 IP、语言、时区、位置写回记录，刷新列表让这些列持久显示
       await fetchList()
+      emit('change')
     } else {
       ElMessage.error('检测失败：' + (data.error || '未知错误'))
     }
@@ -412,6 +438,19 @@ const onDeleteClick = (row) => {
     height: 100%;
   }
 }
+.proxy-scheme-tip {
+  max-width: 320px;
+  line-height: 1.6;
+  font-size: 12px;
+
+  p {
+    margin: 0 0 6px;
+
+    &:last-child {
+      margin-bottom: 0;
+    }
+  }
+}
 </style>
 
 <style lang="scss" scoped>
@@ -432,6 +471,21 @@ const onDeleteClick = (row) => {
   height: min(386px, 46vh);
   margin-top: 15px;
   overflow: hidden;
+}
+.label-with-help {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+
+  .help-icon {
+    color: var(--el-text-color-secondary);
+    cursor: pointer;
+    font-size: 14px;
+
+    &:hover {
+      color: var(--el-color-primary);
+    }
+  }
 }
 .proxy-table {
   width: 100%;

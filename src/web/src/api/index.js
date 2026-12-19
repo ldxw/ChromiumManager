@@ -86,11 +86,11 @@ export const getProxy = (id) => {
 }
 
 export const addProxy = (data) => {
-  return request.post(`/add_proxy`, data)
+  return request.post(`/add_proxy`, data, { timeout: 20000 })
 }
 
 export const updateProxy = (data) => {
-  return request.post(`/update_proxy`, data)
+  return request.post(`/update_proxy`, data, { timeout: 20000 })
 }
 
 export const deleteProxy = (id) => {
@@ -99,7 +99,7 @@ export const deleteProxy = (id) => {
 
 // 代理连通性检测：真实发一次请求，回显出口 IP 与耗时
 export const testProxy = (id) => {
-  return request.post(`/test_proxy`, { id }, { timeout: 20000 })
+  return request.post(`/test_proxy`, { id }, { timeout: 25000 })
 }
 
 // MCP key APIs（AES-GCM 加密存储，列表只回脱敏前缀）

@@ -43,6 +43,8 @@ func TestTestProxyHTTP(t *testing.T) {
 	}))
 	defer target.Close()
 	t.Setenv(proxyTestURLEnv, target.URL)
+	// 地理探测也指向本地端点，避免测试出网等 8s 超时。
+	t.Setenv(proxyGeoURLEnv, target.URL)
 
 	// 存一条 http 代理记录（这里直接用测速端点当代理也能通：client 把请求发给它）。
 	if _, err := db.Exec(`INSERT INTO proxies(id,name,url) VALUES(1,'p',?)`, target.URL); err != nil {
@@ -83,6 +85,115 @@ func TestTestProxyHTTP(t *testing.T) {
 	}
 	if storedIP != echoIP {
 		t.Errorf("写回 IP=%q，期望 %q", storedIP, echoIP)
+	}
+}
+
+func TestTestProxyWritesGeoFields(t *testing.T) {
+	openProxyTestDB(t)
+
+	echoIP := "203.0.113.9"
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/geo") {
+			_, _ = w.Write([]byte(`{"timezone":"Asia/Tokyo","country_code":"JP","ip":"` + echoIP +
+				`","latitude":"35.6762","longitude":"139.6503"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ip":"` + echoIP + `"}`))
+	}))
+	defer target.Close()
+	t.Setenv(proxyTestURLEnv, target.URL+"/test")
+	t.Setenv(proxyGeoURLEnv, target.URL+"/geo")
+
+	if _, err := db.Exec(`INSERT INTO proxies(id,name,url) VALUES(1,'p',?)`, target.URL); err != nil {
+		t.Fatal(err)
+	}
+
+	body, _ := json.Marshal(map[string]string{"id": encodeID(1)})
+	w := httptest.NewRecorder()
+	testProxy(w, httptest.NewRequest("POST", "/test_proxy", strings.NewReader(string(body))))
+	if !strings.Contains(w.Body.String(), `"ok":true`) {
+		t.Fatalf("期望检测成功: %s", w.Body.String())
+	}
+
+	var ip, lang, tz, loc string
+	if err := db.QueryRow(`SELECT ip, lang, timezone, location FROM proxies WHERE id=1`).
+		Scan(&ip, &lang, &tz, &loc); err != nil {
+		t.Fatal(err)
+	}
+	if ip != echoIP {
+		t.Errorf("ip=%q，期望 %q", ip, echoIP)
+	}
+	if lang != "ja-JP" {
+		t.Errorf("lang=%q，期望 ja-JP", lang)
+	}
+	if tz != "Asia/Tokyo" {
+		t.Errorf("timezone=%q，期望 Asia/Tokyo", tz)
+	}
+	if loc != "35.6762,139.6503" {
+		t.Errorf("location=%q，期望 35.6762,139.6503", loc)
+	}
+}
+
+func TestUpdateProxyGeoFieldsKeepsUserValues(t *testing.T) {
+	openProxyTestDB(t)
+	if _, err := db.Exec(`INSERT INTO proxies(id,name,url,ip,lang,timezone,location) VALUES(1,'p','http://x','1.1.1.1','zh-CN','Asia/Shanghai','31.2,121.4')`); err != nil {
+		t.Fatal(err)
+	}
+	// 出口 IP 覆盖；用户手动填过的语言/时区/位置保持不变。
+	updateProxyGeoFields(1, "2.2.2.2", "ja-JP", "Asia/Tokyo", "35.6,139.7")
+	var ip, lang, tz, loc string
+	if err := db.QueryRow(`SELECT ip, lang, timezone, location FROM proxies WHERE id=1`).Scan(&ip, &lang, &tz, &loc); err != nil {
+		t.Fatal(err)
+	}
+	if ip != "2.2.2.2" {
+		t.Errorf("ip=%q，期望 2.2.2.2", ip)
+	}
+	if lang != "zh-CN" || tz != "Asia/Shanghai" || loc != "31.2,121.4" {
+		t.Errorf("用户填写值被覆盖: lang=%q tz=%q loc=%q", lang, tz, loc)
+	}
+
+	// 原值为空时补齐。
+	if _, err := db.Exec(`INSERT INTO proxies(id,name,url) VALUES(2,'q','http://y')`); err != nil {
+		t.Fatal(err)
+	}
+	updateProxyGeoFields(2, "3.3.3.3", "ja-JP", "Asia/Tokyo", "35.6,139.7")
+	if err := db.QueryRow(`SELECT ip, lang, timezone, location FROM proxies WHERE id=2`).Scan(&ip, &lang, &tz, &loc); err != nil {
+		t.Fatal(err)
+	}
+	if ip != "3.3.3.3" || lang != "ja-JP" || tz != "Asia/Tokyo" || loc != "35.6,139.7" {
+		t.Errorf("空字段未补齐: ip=%q lang=%q tz=%q loc=%q", ip, lang, tz, loc)
+	}
+}
+
+func TestParseProxyGeoJSON(t *testing.T) {
+	tz, lang, ip, loc := parseProxyGeoJSON([]byte(`{"timezone":"Europe/Berlin","country_code":"DE","ip":"198.51.100.4","latitude":"52.52","longitude":"13.405"}`))
+	if tz != "Europe/Berlin" || lang != "de-DE" || ip != "198.51.100.4" || loc != "52.52,13.405" {
+		t.Fatalf("解析结果不符: tz=%q lang=%q ip=%q loc=%q", tz, lang, ip, loc)
+	}
+	// 未收录的国家码回退 en-US。
+	tz, lang, ip, loc = parseProxyGeoJSON([]byte(`{"timezone":"UTC","country_code":"ZZ","ip":"198.51.100.5"}`))
+	if tz != "UTC" || lang != "en-US" || ip != "198.51.100.5" || loc != "" {
+		t.Fatalf("未收录国家码回退不符: tz=%q lang=%q ip=%q loc=%q", tz, lang, ip, loc)
+	}
+	if tz, lang, ip, loc := parseProxyGeoJSON([]byte(`not json`)); tz != "" || lang != "" || ip != "" || loc != "" {
+		t.Fatalf("非法 JSON 应返回空串: %q %q %q %q", tz, lang, ip, loc)
+	}
+}
+
+func TestFetchLocationInfoThroughProxy(t *testing.T) {
+	openProxyTestDB(t)
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"timezone":"Asia/Tokyo","country_code":"JP","ip":"203.0.113.11","latitude":"35.6762","longitude":"139.6503"}`))
+	}))
+	defer target.Close()
+	t.Setenv(proxyGeoURLEnv, target.URL+"/geo")
+	// 把同一个 server 当 http 代理存进库：fetchLocationInfo 读库取 url 后经代理请求。
+	if _, err := db.Exec(`INSERT INTO proxies(id,name,url) VALUES(1,'p',?)`, target.URL); err != nil {
+		t.Fatal(err)
+	}
+	tz, lang, ip, loc := fetchLocationInfo(1)
+	if tz != "Asia/Tokyo" || lang != "ja-JP" || ip != "203.0.113.11" || loc != "35.6762,139.6503" {
+		t.Fatalf("fetchLocationInfo 结果不符: tz=%q lang=%q ip=%q loc=%q", tz, lang, ip, loc)
 	}
 }
 
